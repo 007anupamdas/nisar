@@ -1550,6 +1550,16 @@ TITLE_KEYS = {          # BAND_META.txt keys, then the special products' XML tag
 }
 
 
+def extents_overlap(a, b, frac=0.5):
+    """Do two (x0, x1, y0, y1) boxes share at least frac of the smaller one?"""
+    ix = min(a[1], b[1]) - max(a[0], b[0])
+    iy = min(a[3], b[3]) - max(a[2], b[2])
+    if ix <= 0 or iy <= 0:
+        return False
+    small = min((a[1] - a[0]) * (a[3] - a[2]), (b[1] - b[0]) * (b[3] - b[2]))
+    return small > 0 and ix * iy >= frac * small
+
+
 def prod_corners(input_path):
     """[(lon, lat)] x4 of the product's own corners -- Prod{UL,UR,LR,LL}{Lat,Lon}
     of BAND_META.txt beside the input -- or None. The look-vector plot takes its
@@ -1581,6 +1591,17 @@ def input_meta_files(input_path):
                  and os.path.isdir(os.path.join(folder, d))]
     except OSError:
         return []
+    # the other scenes in this folder: an ADRIN folder holds several tifs,
+    # each with its own <tif>_META.xml -- a tif whose own XML is missing must
+    # not borrow a neighbour's (its corners put the plot over another scene,
+    # its session / strip into the title)
+    try:
+        others = [os.path.splitext(n)[0].lower() for n in os.listdir(folder)
+                  if n.lower().endswith((".tif", ".tiff"))
+                  and os.path.splitext(n)[0].lower() != stem]
+    except OSError:
+        others = []
+    others = [o for o in others if not stem.startswith(o)]
     found = []
     for d in dirs:
         try:
@@ -1595,6 +1616,12 @@ def input_meta_files(input_path):
             # or with 'meta' in the name, or anything in a meta/ subfolder
             if not (low.startswith(stem) or "meta" in low or d != folder):
                 continue
+            if not low.startswith(stem):
+                if any(low.startswith(o) for o in others):
+                    continue                     # another tif's own meta
+                base = re.sub(r"[_.-]?meta(data)?$", "", os.path.splitext(low)[0])
+                if base and base != "band" and others:
+                    continue                     # some product's meta; not knowably ours
             rank = (0 if low.startswith(stem) else
                     1 if low == "band_meta.txt" else 2)
             found.append((rank, os.path.join(d, n)))
@@ -5788,8 +5815,13 @@ class QCDashboard(QMainWindow):
             try:
                 pts = [self.transform_wgs_to_proj.transform(QgsPointXY(lo, la))
                        for lo, la in corners]
-                extent = (min(p.x() for p in pts), max(p.x() for p in pts),
-                          min(p.y() for p in pts), max(p.y() for p in pts))
+                cext = (min(p.x() for p in pts), max(p.x() for p in pts),
+                        min(p.y() for p in pts), max(p.y() for p in pts))
+                if extent is None or extents_overlap(cext, extent, 0.5):
+                    extent = cext
+                else:
+                    print("[VECTORS] the metadata corners do not match the scene "
+                          "on screen; using the scene's own extent")
             except Exception:
                 pass
 

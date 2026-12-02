@@ -846,6 +846,40 @@ check("HV: 158 bands 375-1000 nm, blue edge and 940 nm left out",
       (_s, any(_w[b - 1] < 420 for b in _u), any(925 <= _w[b - 1] <= 980 for b in _u),
        any(600 <= _w[b - 1] <= 700 for b in _u)), ("HV", False, False, True))
 check("MV (6 bands): all scored, no sensor table", H["usable_bands"](6), ([1, 2, 3, 4, 5, 6], None))
+# an ADRIN folder: several tifs, each with its own _META.xml -- one missing
+_ad = _tf.mkdtemp()
+A = "G1AMV026112006EF000001_S073122_E073804_20112026DIP_DQ_ort"
+B = "G1AMV026112007EF000002_S080000_E080500_21112026DIP_DQ_ort"
+for n in (A, B):
+    open(os.path.join(_ad, n + ".tif"), "w").close()
+open(os.path.join(_ad, B + "_META.xml"), "w").write(
+    "<AISD><IMD><ULLAT>28.35</ULLAT><ULLON>71.84</ULLON><URLAT>28.35</URLAT>"
+    "<URLON>88.93</URLON><LRLAT>25.53</LRLAT><LRLON>88.93</LRLON><LLLAT>25.53</LLLAT>"
+    "<LLLON>71.84</LLLON></IMD><IMAGE><SATID>G1A</SATID><SENSORNAME>MV</SENSORNAME>"
+    "<SESSION_NUMBER>026112007</SESSION_NUMBER><STRIPID>000002</STRIPID></IMAGE></AISD>")
+check("a tif without its own XML does not borrow its neighbour's",
+      (H["input_meta_files"](os.path.join(_ad, A + ".tif")),
+       H["prod_corners"](os.path.join(_ad, A + ".tif"))), ([], None))
+check("... its title comes from its own name, not the neighbour's XML",
+      H["scene_title"](os.path.join(_ad, A + ".tif")),
+      "G1A: MV DOP: 20-Nov-2026 Session: 026112006 Strip: 1")
+check("the neighbour still reads its own XML",
+      [os.path.basename(q) for q in H["input_meta_files"](os.path.join(_ad, B + ".tif"))],
+      [B + "_META.xml"])
+_one = _tf.mkdtemp()
+open(os.path.join(_one, "scene.tif"), "w").close()
+open(os.path.join(_one, "product_meta.xml"), "w").write("<r/>")
+check("a lone tif still takes a generically named meta file",
+      [os.path.basename(q) for q in H["input_meta_files"](os.path.join(_one, "scene.tif"))],
+      ["product_meta.xml"])
+check("BAND_META.txt shared by a folder's tifs is still read",
+      bool(open(os.path.join(_ad, "BAND_META.txt"), "w").write("Sensor = MV\n")) and
+      [os.path.basename(q) for q in H["input_meta_files"](os.path.join(_ad, A + ".tif"))],
+      ["BAND_META.txt"])
+os.remove(os.path.join(_ad, "BAND_META.txt"))
+eo = H["extents_overlap"]
+check("corner extent checks", (eo((0, 10, 0, 10), (1, 11, 1, 11)), eo((0, 10, 0, 10), (50, 60, 0, 10))),
+      (True, False))
 check("no metadata, no title", H["scene_title"](os.path.join(_tf.mkdtemp(), "a.tif")), "")
 try:
     import matplotlib  # noqa: F401
