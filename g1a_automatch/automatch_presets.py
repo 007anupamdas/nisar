@@ -540,12 +540,60 @@ def detector_seconds(log_dir: str = '', min_jobs: int = 3) -> Tuple[Dict[str, fl
     return res
 
 
-def speed_group(det: str, seconds: Optional[Dict[str, float]] = None) -> str:
-    """fast / medium / slow by the measured seconds per window (slow when not measured)."""
+SLOW_EXCEPTION_S = 10.0       # a detector up to this slow counts as medium when it ranks well on accuracy
+SLOW_EXCEPTION_TOP = 20       # ranks well: in the top this many on accuracy alone (accuracy_ranks)
+_RANK_CACHE: Dict[str, Tuple] = {}
+
+
+def accuracy_ranks(log_dir: str = '', min_jobs: int = 3) -> Dict[str, int]:
+    """{detector: rank} on accuracy alone over the uploaded logs (every
+    TRUTH_RANKING_<job>.csv in log_dir, default LOG_DIR): per job, each
+    detector's best variant by truth RMSE x (truth points / reached)^2 (missed
+    points count) as a percentile among the job's detectors; the mean over the
+    jobs (at least min_jobs); 1 = the most accurate. Whatever its time."""
+    import glob
+    d = log_dir or LOG_DIR
+    files = sorted(glob.glob(os.path.join(d, 'TRUTH_RANKING_*.csv')))
+    stamp = tuple((f, os.path.getmtime(f)) for f in files)
+    hit = _RANK_CACHE.get(d)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    pct: Dict[str, List[float]] = {}
+    try:
+        import pandas as pd
+        for f in files:
+            try:
+                t = pd.read_csv(f, usecols=['detector', 'truth_rmse_m', 'truth_reached', 'truth_total'])
+            except (OSError, ValueError):
+                continue
+            t = t[(t['truth_reached'] > 0) & t['truth_rmse_m'].notna()]
+            if t.empty:
+                continue
+            t = t.assign(detector=t['detector'].map(_base_detector),
+                         score=t['truth_rmse_m'] * (t['truth_total'].max() / t['truth_reached']) ** 2)
+            best = t.groupby('detector')['score'].min()
+            for det, v in best.rank(pct=True).items():
+                pct.setdefault(det, []).append(float(v))
+    except ImportError:
+        pct = {}
+    mean = {k: sum(v) / len(v) for k, v in pct.items() if len(v) >= min_jobs}
+    out = {k: i + 1 for i, k in enumerate(sorted(mean, key=mean.get))}
+    _RANK_CACHE[d] = (stamp, out)
+    return out
+
+
+def speed_group(det: str, seconds: Optional[Dict[str, float]] = None,
+                ranks: Optional[Dict[str, int]] = None) -> str:
+    """fast / medium / slow by the measured seconds per window (slow when not
+    measured). With ranks (accuracy_ranks): a slow detector up to
+    SLOW_EXCEPTION_S that ranks in the top SLOW_EXCEPTION_TOP counts as medium."""
     t = (seconds if seconds is not None else detector_seconds()[0]).get(det)
     if t is None:
         return 'slow'
-    return 'fast' if t <= SPEED_LIMITS_S['fast'] else 'medium' if t <= SPEED_LIMITS_S['medium'] else 'slow'
+    g = 'fast' if t <= SPEED_LIMITS_S['fast'] else 'medium' if t <= SPEED_LIMITS_S['medium'] else 'slow'
+    if g == 'slow' and ranks and t <= SLOW_EXCEPTION_S and ranks.get(det, 10 ** 6) <= SLOW_EXCEPTION_TOP:
+        return 'medium'
+    return g
 
 
 def ranked_well(top: int = 20) -> List[str]:

@@ -76,14 +76,16 @@ SPEED_SOURCE = ''
 def _speed_groups(log_dir: str = ''):
     """Fast / medium / slow by the seconds per window measured in the uploaded
     logs (automatch_presets.detector_seconds: fast up to 2 s, medium 2-5 s,
-    slow more than 5 s); 'good': in the top 20 of any sensor's ranked list;
+    slow more than 5 s; up to 10 s counts as medium when it is in the top 20 on
+    accuracy alone); 'good': in the top 20 of any sensor's ranked list;
     'server': good and not slow."""
     global SPEED_SOURCE
     import automatch_presets as _P
     secs, SPEED_SOURCE = _P.detector_seconds(log_dir)
+    ranks = _P.accuracy_ranks(log_dir)
     g = {'fast': [], 'medium': [], 'slow': []}
     for d in sorted(secs, key=secs.get):
-        g[_P.speed_group(d, secs)].append(d)
+        g[_P.speed_group(d, secs, ranks)].append(d)
     g['good'] = _P.ranked_well(20)
     g['server'] = [d for d in g['good'] if d not in g['slow']]
     g['_seconds'] = secs
@@ -113,7 +115,8 @@ DETECTOR_GROUP_HELP = {
     'server': 'For the server: the fast and medium detectors that ranked well (no slow one)',
     'fast': 'Up to 2 s per window: the median over the uploaded logs (g1a_automatch/log, TRUTH_RANKING_<job>.csv), '
             're-read when new ones are there',
-    'medium': '2-5 s per window', 'slow': 'More than 5 s per window (RDD-dense, OmniGlue)',
+    'medium': '2-5 s per window (and up to 10 s when in the top 20 on accuracy in the logs)',
+    'slow': 'More than 5 s per window (RDD-dense, OmniGlue)',
     'all': 'Every offered detector', 'none': 'Untick all',
     'good': 'In the top 20 of any sensor\'s ranked list (the presets: accuracy against the truth, under 1 s per '
             'window for that sensor)',

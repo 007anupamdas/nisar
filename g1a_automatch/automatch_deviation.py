@@ -743,6 +743,7 @@ def plot_detector_time(table, png: str, log_dir: str = '', clip_s: float = 6.0, 
     if t.empty:
         return ''
     secs, src = P.detector_seconds(log_dir)
+    ranks = P.accuracy_ranks(log_dir)
     order = t.groupby('detector')['s_per_window'].median().sort_values(ascending=False).index.tolist()
     sensors = [x for x in ('MV', 'HS', 'HV', 'ML', 'C3') if x in set(t['sensor'])]
     panels = [('All sensors', t)] + [(x, t[t['sensor'] == x]) for x in sensors]
@@ -752,7 +753,7 @@ def plot_detector_time(table, png: str, log_dir: str = '', clip_s: float = 6.0, 
     for ax, (name, g) in zip(axes[0], panels):
         q = g.groupby('detector')['s_per_window'].quantile([0.25, 0.5, 0.75]).unstack()
         for d, r in q.iterrows():
-            col = SPEED_COLORS[P.speed_group(d, secs)]
+            col = SPEED_COLORS[P.speed_group(d, secs, ranks)]
             lo, md, hi = (min(float(v), clip_s) for v in (r[0.25], r[0.5], r[0.75]))
             ax.plot([lo, hi], [y[d], y[d]], color=col, lw=2, solid_capstyle='round', alpha=0.55)
             ax.plot([md], [y[d]], 'o', ms=6, color=col, mec='white', mew=1.2, zorder=3)

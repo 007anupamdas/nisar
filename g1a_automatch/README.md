@@ -1890,6 +1890,10 @@ then the median over the jobs. The groups are:
 - **medium:** 2 to 5 s
 - **slow:** more than 5 s
 
+A detector of 5 to 10 s counts as medium when it is in the top 20 on accuracy
+alone in the same logs. On the logs so far RDD-dense (8 s) ranks 37th of 39, so
+it stays slow; OmniGlue (22 s) is slow either way.
+
 The groups are re-read whenever new logs are added. Without logs, a built-in
 table (jobs up to 1121) is used. "Only those that ranked well" means in the top
 20 of any sensor's ranked list.

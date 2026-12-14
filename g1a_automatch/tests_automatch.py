@@ -3020,11 +3020,19 @@ def speed_groups_check(tmp):
         os.path.join(d, 'TRUTH_RANKING_904.csv'), index=False)
     s2, _ = P.detector_seconds(d)
     s3, src3 = P.detector_seconds(os.path.join(tmp, 'no_logs_here'))
+    ex = {'imw-rdd-dense': 8.0, 'imw-omniglue': 22.0}
+    exc = (P.speed_group('imw-rdd-dense', ex, {'imw-rdd-dense': 3}), P.speed_group('imw-rdd-dense', ex, {'imw-rdd-dense': 37}),
+           P.speed_group('imw-omniglue', ex, {'imw-omniglue': 1}))
+    rk = P.accuracy_ranks('')
     check('speed groups from the uploaded logs: disk 0.45 s fast, roma 6 s slow (over 5 s), 3 s medium; re-read '
           'after new logs; the built-in table without logs',
           (s1, '3 uploaded job' in src1, P.speed_group('disk', s1), P.speed_group('imw-roma', s1),
            P.speed_group('imw-roma', {'imw-roma': 3.0}), s2['disk'], 'built-in' in src3, P.speed_group('disk', s3)),
           ({'disk': 0.45, 'imw-roma': 6.0}, True, 'fast', 'slow', 'medium', 0.55, True, 'fast'))
+    check('speed groups: a 5-10 s detector in the top 20 on accuracy counts as medium (RDD-dense ranked 3rd), not '
+          'when it ranks low (37th), nor over 10 s (OmniGlue); ranks read from the logs',
+          (exc, bool(rk) == os.path.isdir(P.LOG_DIR), all(isinstance(v, int) for v in rk.values())),
+          (('medium', 'slow', 'slow'), True, True))
 
 
 def tif_meta_check(tmp):
