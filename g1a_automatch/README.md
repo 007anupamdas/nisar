@@ -649,6 +649,14 @@ RANSAC thresholds and consensus tolerance are given **in pixels** of the
 working resolution (the input's native resolution unless `target_resolution`
 is set), so the defaults suit any pixel size.
 
+**A folder as the input.** A G1A product folder (the tif with its .txt / .xml
+metadata), or the request folder above it (e.g. `X:\DPS\G1A\269715041`),
+can be the input. The run, preflight and Pack use its GeoTIFF and read the
+metadata beside it. Masks, cloud, browse and quicklook images are left out;
+if several images remain, the largest is used and the log names the others
+(choose the file itself for another). Pack copies the product's .txt / .xml
+files with the image. A folder holding an .h5 is still read as a NISAR scene.
+
 An input in lon/lat (a G1A `_ort` / `_sys` product: its pixel size is in
 degrees) takes its working resolution, in this order, from:
 

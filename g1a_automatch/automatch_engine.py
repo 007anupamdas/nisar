@@ -1633,6 +1633,10 @@ class InputScene:
     CRS, which is all the preprocessor needs."""
 
     def __init__(self, path: str, config: 'PipelineConfig'):
+        import automatch_presets as _P
+        path, note = _P.input_raster(path)     # a G1A product folder: its GeoTIFF (metadata beside it)
+        if note:
+            print(f'[Input] {note}', flush=True)
         self.path = os.path.abspath(path)
         self.config = config
         self.kind = self._detect_kind(self.path)

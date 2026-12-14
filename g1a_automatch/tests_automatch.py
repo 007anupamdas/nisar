@@ -2876,6 +2876,7 @@ def test_truth_per_band(tmp):
     auto_windows_check(tmp)
     auto_resolution_check(tmp)
     band_from_truth_name_check(tmp)
+    input_folder_check(tmp)
     check('truth per band: the suffixes of a channel; the file of each band',
           (T.band_suffixes('band4')[:4],
            os.path.basename(T.truth_for_channel(b4, 'band4')), os.path.basename(T.truth_for_channel(b4, 'band5')),
@@ -2987,6 +2988,60 @@ def auto_windows_check(tmp):
           'above 20 km), 1024 for an unknown sensor; sizes given are kept',
           (mv['window_sizes'], hs['window_sizes'], mvb['window_sizes'], man['window_sizes'], unk['window_sizes'],
            'auto' in n1, n3), ([1024], [512], [2048], [512, 1024], [1024], True, ''))
+
+
+def input_folder_check(tmp):
+    """A G1A product folder (or the request folder above it) as the input: its
+    GeoTIFF (not a mask / quicklook), read with its .txt / .xml metadata; the
+    sensor from the tif's name; Pack copies the metadata too; a NISAR folder
+    stays a NISAR folder."""
+    import numpy as _np
+    import rasterio as _rio
+    from rasterio.transform import from_origin as _fo
+    import automatch_engine as E
+    import automatch_job as J
+    import automatch_pack as K
+    import automatch_presets as P
+    req = os.path.join(tmp, 'X_DPS', '269715041')
+    prod = os.path.join(req, 'G1AHS026111205EX000006_S081557_ort')
+    os.makedirs(prod, exist_ok=True)
+
+    def tif(name, n):
+        p = os.path.join(prod, name)
+        with _rio.open(p, 'w', driver='GTiff', width=n, height=n, count=2, dtype='uint16', crs='EPSG:4326',
+                       transform=_fo(78.0, 20.0, 0.0018, 0.0018)) as d:
+            d.write(_np.ones((2, n, n), 'uint16'))
+        return p
+    img = tif('G1AHS026111205EX000006_S081557_ort.tif', 64)
+    tif('G1AHS026111205EX000006_cloud_mask.tif', 128)            # bigger, but a mask
+    with open(os.path.join(prod, 'BAND_META.txt'), 'w') as f:
+        f.write('SatID=G1A\nOutputResolutionAcross = 191.5\n')
+    with open(os.path.join(prod, 'G1AHS026111205EX000006_meta.xml'), 'w') as f:
+        f.write('<P><OUTPUT_RESOLUTION>191.5</OUTPUT_RESOLUTION></P>')
+    got_p, note = P.input_raster(prod)
+    got_r, _ = P.input_raster(req)
+    sc = E.InputScene(req, E.PipelineConfig())
+    jr, nr = J.auto_resolution({'input_path': req})
+    norm = J.normalize({'input_path': prod})
+    meta = sorted(os.path.basename(m) for m in K.product_metadata(img))
+    nis = os.path.join(tmp, 'nisar_scene')
+    os.makedirs(nis, exist_ok=True)
+    open(os.path.join(nis, 'nisar_scene.h5'), 'w').close()
+    empty = os.path.join(tmp, 'empty_input')
+    os.makedirs(empty, exist_ok=True)
+    try:
+        P.input_raster(empty)
+        err = ''
+    except FileNotFoundError as e:
+        err = str(e)
+    check('input folder: a G1A product folder (or its request folder) -> its GeoTIFF, not the mask; read as a raster '
+          'with its metadata (191.5 m), sensor HS from the tif; Pack copies the .txt / .xml; NISAR folder kept; '
+          'an empty folder says so',
+          (got_p == img, got_r == img, 'input folder' in note, sc.kind, sc.channels, P.sensor_of(req),
+           jr['target_resolution'], 'OutputResolutionAcross' in nr, norm['input_path'] == img, meta,
+           P.input_raster(nis)[0] == nis, 'No .h5 and no .tif' in err),
+          (True, True, True, 'raster', ['band1', 'band2'], 'HS', 191.5, True, True,
+           ['BAND_META.txt', 'G1AHS026111205EX000006_meta.xml'], True, True))
 
 
 def band_from_truth_name_check(tmp):

@@ -97,6 +97,21 @@ def _folder_index(folder: str) -> Dict:
     return idx
 
 
+def product_metadata(path: str, max_mb: float = 20.0) -> List[str]:
+    """The product's metadata beside its image: the .txt and .xml files of
+    its folder (BAND_META.txt, *_meta.xml ...; not the GDAL .aux.xml), each
+    under max_mb."""
+    import glob
+    folder = os.path.dirname(os.path.abspath(path))
+    out = []
+    for f in sorted(glob.glob(os.path.join(folder, '*'))):
+        low = f.lower()
+        if (low.endswith(('.txt', '.xml')) and not low.endswith('.aux.xml') and os.path.isfile(f)
+                and os.path.getsize(f) <= max_mb * 1e6):
+            out.append(f)
+    return out
+
+
 def companions(path: str) -> List[str]:
     """Files beside a raster that belong to it: X.tif.aux.xml, X.tif.ovr,
     X.tfw, X.prj, X.aux.xml, and RIVAL sidecars (X.met, X_meta.txt, ...)."""
@@ -344,6 +359,12 @@ def pack(job: Dict, dest: str, server_dir: str, server_weights: str = '', server
     dest = os.path.abspath(dest)
     plan: List[Tuple[str, str]] = []
     notes = list(notes or [])
+    import automatch_presets as P
+    tif, note = P.input_raster(job['input_path'])  # a G1A product folder: its GeoTIFF (and its metadata, below)
+    if note:
+        log(note)
+        notes.append(note)
+        job = dict(job, input_path=tif)
     job, note = bake_auto_bands(job, dest, dry_run)
     if note:
         log(note)
@@ -375,6 +396,10 @@ def pack(job: Dict, dest: str, server_dir: str, server_weights: str = '', server
     plan.append((inp, os.path.join(dest, 'input', name)))
     if os.path.isfile(inp):
         plan += [(c, os.path.join(dest, 'input', os.path.basename(c))) for c in companions(inp)]
+        have = {os.path.normcase(os.path.abspath(a)) for a, _ in plan}
+        for c in product_metadata(inp):           # the product's .txt / .xml (resolution, sensor, centre)
+            if os.path.normcase(os.path.abspath(c)) not in have:
+                plan.append((c, os.path.join(dest, 'input', os.path.basename(c))))
     settings['input_path'] = posixpath.join(server_dir, 'input', name)
 
     # references: only those the run can use, with their footprint source

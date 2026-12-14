@@ -225,10 +225,50 @@ META_SENSORS = {'MX-VNIR': 'MV', 'HYS-VNIR': 'HV', 'HYS-SWIR': 'HS', 'MX-LWIR': 
                 'CARTOSAT-3': 'C3', 'C3': 'C3'}
 
 
+_NOT_IMAGE = re.compile(r'(mask|cloud|browse|quick_?look|thumb|preview|overview|(^|[_\-. ])ql([_\-. ]|$))', re.I)
+_INPUT_NOTES: Dict[str, str] = {}
+
+
+def input_raster(path: str) -> Tuple[str, str]:
+    """(the image to match, a note) for an input: a file as it is; a NISAR
+    scene folder (an .h5 in it) as it is; a G1A product (or request) folder:
+    its GeoTIFF, beside its .txt / .xml metadata (one folder down too: a
+    request folder holding the product folder). Masks, browse and quicklook
+    images are left out; of several, the largest (named in the note).
+    FileNotFoundError when the folder has neither."""
+    import glob
+    p = os.path.abspath(path or '')
+    if not path or not os.path.isdir(p):
+        return path, ''
+    if glob.glob(os.path.join(p, '*.h5')) or glob.glob(os.path.join(p, '*.hdf5')):
+        return path, ''
+    tifs = []
+    for pat in ('*', os.path.join('*', '*')):
+        for ext in ('.tif', '.tiff', '.TIF', '.TIFF'):
+            tifs += glob.glob(os.path.join(p, pat + ext))
+        tifs = [t for t in dict.fromkeys(tifs) if os.path.isfile(t)
+                and not _NOT_IMAGE.search(os.path.splitext(os.path.basename(t))[0])]
+        if tifs:
+            break
+    if not tifs:
+        raise FileNotFoundError(f'No .h5 and no .tif in {path} (nor in its folders)')
+    tifs.sort(key=lambda t: (-os.path.getsize(t), t))
+    note = f'input folder {path}: the image {tifs[0]}'
+    if len(tifs) > 1:
+        note += (f' (the largest of {len(tifs)}: ' + ', '.join(os.path.basename(t) for t in tifs[:6])
+                 + (' ...' if len(tifs) > 6 else '') + '; choose the file itself for another)')
+    _INPUT_NOTES[tifs[0]] = note
+    return tifs[0], note
+
+
 def sensor_of(path: str) -> str:
     """MV / HV / HS / ML / C3 of an input: from its G1A file name, else from
     the product's metadata beside it (BAND_META.txt: Sensor / SatID; a
     Cartosat-3 product -> C3); '' when neither says."""
+    try:
+        path = input_raster(path)[0]          # a product folder: its image (named by sensor, metadata beside)
+    except OSError:
+        pass
     m = re.search(r'G1A_?(MV|HV|HS|ML)(?=[_0-9A-Z])', os.path.basename(path or ''))
     if m:
         return m.group(1)

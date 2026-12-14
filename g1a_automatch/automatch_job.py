@@ -1028,6 +1028,16 @@ def normalize(job: Dict) -> Dict:
             _WARNED_KEYS.add(k)
             print(f'[Job] WARNING: {unknown_key_note(k)}', flush=True)
     out.update(copy.deepcopy({k: v for k, v in job.items() if k in DEFAULT_JOB}))
+    if out.get('input_path') and os.path.isdir(out['input_path']):     # a G1A product folder: its GeoTIFF
+        import automatch_presets as P
+        try:
+            tif, note = P.input_raster(out['input_path'])
+        except OSError:
+            tif, note = out['input_path'], ''                          # preflight says what is missing
+        if note and note not in _WARNED_KEYS:
+            _WARNED_KEYS.add(note)
+            print(f'[Job] {note}', flush=True)
+        out['input_path'] = tif
     for k in ('_shard', '_queue', '_channel_rasters', '_window_prep', '_reuse', '_server_output_dir', '_gpu_mem'):
         if job.get(k) is not None:
             out[k] = copy.deepcopy(job[k])
@@ -1288,6 +1298,12 @@ def auto_resolution(job: Dict) -> Tuple[Dict, str]:
     else the metres of the UTM grid it is warped onto. Without this the run
     took 10 m: RANSAC and the detectors' agreement then allowed 10-15 m on
     191-320 m pixels (HS / HV), nothing agreed, and auto never passed."""
+    if job.get('input_path') and os.path.isdir(job['input_path']):
+        import automatch_presets as P
+        try:
+            job = dict(job, input_path=P.input_raster(job['input_path'])[0])
+        except OSError:
+            return job, ''
     if job.get('target_resolution') or not job.get('input_path') or not os.path.isfile(job['input_path']):
         return job, ''
     if not str(job['input_path']).lower().endswith(('.tif', '.tiff', '.vrt', '.img')):
