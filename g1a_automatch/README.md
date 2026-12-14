@@ -1878,3 +1878,25 @@ git push <new-repo-url> g1a-automatch:main
   dustbin score, threshold 1) that finds no matches with the released weights,
   and a module kornia does not ship. It now uses kornia's own configuration for
   those weights (dual softmax, threshold 0.2, settable).
+
+## Detector speed groups
+
+The full window's **Select: Fast / Medium / Slow** groups (and Pack's "by speed
+group") come from the uploaded logs. For each `TRUTH_RANKING_<job>.csv` in
+`g1a_automatch/log`, the run takes each detector's median seconds per window,
+then the median over the jobs. The groups are:
+
+- **fast:** up to 0.5 s per window
+- **medium:** 0.5 to 1 s
+- **slow:** 1 s or more
+
+The groups are re-read whenever new logs are added. Without logs, a built-in
+table (jobs up to 1121) is used. "Only those that ranked well" means in the top
+20 of any sensor's ranked list.
+
+`python automatch_deviation.py` also draws `DETECTOR_TIME.png`: seconds per
+window, detector by detector, for all sensors and per sensor. The dot is the
+median over the jobs, the bar the middle half of the jobs, and the colour the
+detector's group.
+
+Pack's detectors default to **as ticked in the main window**.

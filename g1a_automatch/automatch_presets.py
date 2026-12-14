@@ -475,11 +475,11 @@ DETECTOR_SECONDS = {
     'loftr-windoor': 0.15, 'loftr-windoornew': 0.16, 'sift': 0.34, 'dog': 0.35, 'gftt': 0.38, 'hessian': 0.39,
     'disk': 0.40, 'imw-sp-nn': 0.41, 'imw-alike-nn': 0.44, 'imw-lanet-nn': 0.47, 'imw-xfeat-dense': 0.47,
     'imw-darkfeat-nn': 0.50, 'imw-liftfeat-nn': 0.54, 'keynet': 0.57, 'imw-sfd2-nn': 0.57, 'imw-xoftr': 0.59,
-    'loftr': 0.59, 'imw-eloftr': 0.60, 'dedode': 0.65, 'imw-sp-lg': 0.70, 'imw-minima-loftr': 0.71,
+    'loftr': 0.59, 'imw-eloftr': 0.59, 'dedode': 0.65, 'imw-sp-lg': 0.70, 'imw-minima-loftr': 0.71,
     'imw-aliked-lg': 0.74, 'imw-xfeat-lg': 0.78, 'imw-topicfm': 0.83, 'imw-ripe-nn': 0.85, 'imw-dkm': 0.94,
-    'imw-sp-sg': 0.98, 'imw-roma': 1.08, 'imw-minima-roma': 1.08, 'imw-gim-roma': 1.13, 'imw-rdd-nn': 1.14,
-    'imw-r2d2-nn': 1.19, 'imw-aspanformer': 1.24, 'imw-d2net-nn': 1.50, 'imw-rord-nn': 1.71,
-    'imw-gim-dkm': 1.84, 'imw-dad-roma': 1.86, 'imw-rdd-dense': 8.16, 'imw-omniglue': 21.89}
+    'imw-sp-sg': 0.98, 'imw-minima-roma': 1.08, 'imw-roma': 1.08, 'imw-gim-roma': 1.12, 'imw-rdd-nn': 1.14,
+    'imw-r2d2-nn': 1.19, 'imw-aspanformer': 1.24, 'imw-d2net-nn': 1.50, 'imw-rord-nn': 1.71, 'imw-gim-dkm': 1.84,
+    'imw-dad-roma': 1.86, 'imw-rdd-dense': 8.16, 'imw-omniglue': 21.89}
 SPEED_LIMITS_S = {'fast': 0.5, 'medium': 1.0}           # fast <= 0.5 s per window < medium < 1 s <= slow
 LOG_DIR = os.path.join(HERE, 'log')                     # the uploaded logs (TRUTH_RANKING_<job>.csv)
 _SECONDS_CACHE: Dict[str, Tuple] = {}
@@ -489,6 +489,27 @@ def _base_detector(name: str) -> str:
     """A detector's family name (disk for disk_epipolar, keynet for keynet-fm1 ...)."""
     d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(name))
     return re.sub(r'^(disk|dog|dedode)_.*$', r'\1', d)
+
+
+def seconds_by_job(log_dir: str = '') -> List[Tuple[str, str, float]]:
+    """[(job, detector, median seconds per window of its rows in that job)]
+    from every TRUTH_RANKING_<job>.csv in log_dir (default LOG_DIR)."""
+    import glob
+    out: List[Tuple[str, str, float]] = []
+    try:
+        import pandas as pd
+    except ImportError:
+        return out
+    for f in sorted(glob.glob(os.path.join(log_dir or LOG_DIR, 'TRUTH_RANKING_*.csv'))):
+        job = os.path.basename(f)[len('TRUTH_RANKING_'):-4]
+        try:
+            t = pd.read_csv(f, usecols=['detector', 'sec_per_window']).dropna()
+        except (OSError, ValueError):
+            continue
+        t = t[t['sec_per_window'] > 0]
+        for det, v in t.assign(detector=t['detector'].map(_base_detector)).groupby('detector')['sec_per_window']:
+            out.append((job, det, float(v.median())))
+    return out
 
 
 def detector_seconds(log_dir: str = '', min_jobs: int = 3) -> Tuple[Dict[str, float], str]:
@@ -505,22 +526,10 @@ def detector_seconds(log_dir: str = '', min_jobs: int = 3) -> Tuple[Dict[str, fl
     if hit and hit[0] == stamp:
         return hit[1], hit[2]
     per: Dict[str, List[float]] = {}
-    jobs = 0
-    try:
-        import pandas as pd
-        for f in files:
-            try:
-                t = pd.read_csv(f, usecols=['detector', 'sec_per_window'])
-            except (OSError, ValueError):
-                continue
-            t = t.dropna()
-            if not len(t):
-                continue
-            jobs += 1
-            for det, v in t.assign(detector=t['detector'].map(_base_detector)).groupby('detector')['sec_per_window']:
-                per.setdefault(det, []).append(float(v.median()))
-    except ImportError:
-        per = {}
+    rows = seconds_by_job(d)
+    jobs = len({r[0] for r in rows})
+    for _, det, v in rows:
+        per.setdefault(det, []).append(v)
     import statistics
     out = {k: round(statistics.median(v), 3) for k, v in per.items() if len(v) >= min_jobs}
     if out:

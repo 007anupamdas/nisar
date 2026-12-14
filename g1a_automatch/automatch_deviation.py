@@ -718,6 +718,74 @@ def recent_jobs(jobs, after_job: int):
     return server['job'].tolist() + ws['job'].tolist(), since
 
 
+SPEED_COLORS = {'fast': '#84b9f3', 'medium': '#2370cd', 'slow': '#0e3d7e'}     # one blue ramp, light = fast
+
+
+def plot_detector_time(table, png: str, log_dir: str = '', clip_s: float = 3.0, title: str = '',
+                       note: str = '') -> str:
+    """Seconds per window, detector by detector: all sensors, then one panel per
+    sensor. Dot: the median over the jobs (each detector's best variant per
+    job); bar: the middle half of the jobs (25-75 %). Coloured by the speed
+    group the full window ticks (automatch_presets.detector_seconds over the
+    uploaded logs: fast up to 0.5 s, medium under 1 s, slow 1 s or more).
+    Times over clip_s sit at the edge with their value."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import automatch_presets as P
+    import pandas as pd
+    # the same per-job times the full window's groups are made of (every row of the detector in the job)
+    sensor = dict(zip(table['job'], table['sensor']))
+    t = pd.DataFrame(P.seconds_by_job(log_dir), columns=['job', 'detector', 's_per_window'])
+    t['sensor'] = t['job'].map(sensor)
+    t = t.dropna(subset=['sensor'])
+    if t.empty:
+        return ''
+    secs, src = P.detector_seconds(log_dir)
+    order = t.groupby('detector')['s_per_window'].median().sort_values(ascending=False).index.tolist()
+    sensors = [x for x in ('MV', 'HS', 'HV', 'ML', 'C3') if x in set(t['sensor'])]
+    panels = [('All sensors', t)] + [(x, t[t['sensor'] == x]) for x in sensors]
+    fig, axes = plt.subplots(1, len(panels), figsize=(3.0 * len(panels) + 2.2, 0.26 * len(order) + 1.8),
+                             sharey=True, squeeze=False)
+    y = {d: i for i, d in enumerate(order)}
+    for ax, (name, g) in zip(axes[0], panels):
+        q = g.groupby('detector')['s_per_window'].quantile([0.25, 0.5, 0.75]).unstack()
+        for d, r in q.iterrows():
+            col = SPEED_COLORS[P.speed_group(d, secs)]
+            lo, md, hi = (min(float(v), clip_s) for v in (r[0.25], r[0.5], r[0.75]))
+            ax.plot([lo, hi], [y[d], y[d]], color=col, lw=2, solid_capstyle='round', alpha=0.55)
+            ax.plot([md], [y[d]], 'o', ms=6, color=col, mec='white', mew=1.2, zorder=3)
+            if float(r[0.5]) > clip_s:
+                ax.text(clip_s, y[d], f' {float(r[0.5]):.1f} s', va='center', ha='left', fontsize=7, color='#444')
+        for v in P.SPEED_LIMITS_S.values():
+            ax.axvline(v, color='#999', lw=0.8, ls=(0, (3, 3)), zorder=0)
+        ax.set_xlim(0, clip_s * 1.25)
+        ax.set_title(f'{name} ({g["job"].nunique()} jobs)', fontsize=10)
+        ax.grid(axis='x', color='#eee', lw=0.6)
+        ax.set_axisbelow(True)
+        for sp in ('top', 'right'):
+            ax.spines[sp].set_visible(False)
+        ax.set_xlabel('seconds per window')
+    axes[0][0].set_yticks(range(len(order)))
+    axes[0][0].set_yticklabels(order, fontsize=8)
+    axes[0][0].set_ylim(-0.7, len(order) - 0.3)
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], marker='o', ls='', color=c, ms=7, label=f'{k} ({lab})')
+               for k, c, lab in (('fast', SPEED_COLORS['fast'], 'up to 0.5 s'),
+                                 ('medium', SPEED_COLORS['medium'], '0.5-1 s'),
+                                 ('slow', SPEED_COLORS['slow'], '1 s or more'))]
+    fig.legend(handles=handles, loc='upper right', ncol=3, frameon=False, fontsize=9)
+    fig.suptitle(title or 'Time per window, detector by detector', x=0.01, ha='left', fontsize=12)
+    fig.text(0.01, 0.005, (note + ' ' if note else '') + 'Dot: median over the jobs; bar: the middle half of the '
+             f'jobs. Dashed: 0.5 s and 1 s, the group limits. Colour: the group in the full window (from {src}).',
+             fontsize=7.5, color='#555', ha='left', va='bottom', wrap=True)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+    fig.savefig(png, dpi=130)
+    plt.close(fig)
+    return png
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('log_dir', nargs='?', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'log'))
@@ -739,6 +807,8 @@ def main(argv=None) -> int:
     ta_png = plot_time_accuracy(table, os.path.join(out, 'TIME_VS_ACCURACY.png'),
                                 note=f"{jobs['job'].nunique()} job(s) with truth.")
     plot_fast_top(table, os.path.join(out, 'TOP_UNDER_1S.png'), note=f"{jobs['job'].nunique()} job(s) with truth.")
+    plot_detector_time(table, os.path.join(out, 'DETECTOR_TIME.png'), a.log_dir,
+                       note=f"{jobs['job'].nunique()} job(s) with truth.")
     print(f"{jobs['job'].nunique()} job(s) with truth -> {top_png}, {lines_png}, {ta_png}")
     sel, since = recent_jobs(jobs, a.after_job)
     if sel:
