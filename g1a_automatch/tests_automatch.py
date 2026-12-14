@@ -2656,6 +2656,22 @@ def test_gui_dialog():
               (edited_args, saved['job']['window_sizes'], len(w._pack_queue), saved['args'][saved['args'].index('--gpu-mb') + 1],
                w.btn_pack_save.isVisible()),
               ((True, 24000, False), [2048], 1, '24000', False))
+        import automatch_presets as _Pk
+        keep_sel = w.get_job()
+        w.kt_test.setChecked(True)
+        kj = w.get_job()
+        kp = {d: v.get('api.detect_threshold') for d, v in kj['detector_params'].items() if d in _Pk.IMCUI_KEYPOINT}
+        others = [d for d in kj['detectors'] if d not in _Pk.IMCUI_KEYPOINT and
+                  'api.detect_threshold' in (kj['detector_params'].get(d) or {})]
+        w.kt_test.setChecked(False)
+        w.set_job(kj)
+        check('gui: the threshold test gives the ticked imcui keypoint methods every test threshold (no other '
+              'detector); a saved test job ticks the box again, its thresholds not kept as settings',
+              (all(v == _Pk.KT_TEST_VALUES for v in kp.values()), others, w.kt_test.isChecked(),
+               any('api.detect_threshold' in (v or {}) for v in w.detector_params.values())),
+              (True, [], bool(kp), False))
+        w.kt_test.setChecked(False)
+        w.set_job(keep_sel)
         w.win_auto.setChecked(True)
         check('gui: window sizes auto by default; ticked -> the job says auto',
               w.get_job()['window_sizes'], ['auto'])
@@ -2889,6 +2905,7 @@ def test_truth_per_band(tmp):
     input_folder_check(tmp)
     tif_meta_check(tmp)
     speed_groups_check(tmp)
+    threshold_test_check(tmp)
     check('truth per band: the suffixes of a channel; the file of each band',
           (T.band_suffixes('band4')[:4],
            os.path.basename(T.truth_for_channel(b4, 'band4')), os.path.basename(T.truth_for_channel(b4, 'band5')),
@@ -3000,6 +3017,39 @@ def auto_windows_check(tmp):
           'above 20 km), 1024 for an unknown sensor; sizes given are kept',
           (mv['window_sizes'], hs['window_sizes'], mvb['window_sizes'], man['window_sizes'], unk['window_sizes'],
            'auto' in n1, n3), ([1024], [512], [2048], [512, 1024], [1024], True, ''))
+
+
+def threshold_test_check(tmp):
+    """The threshold test's plot: imcui keypoint methods at several keypoint
+    thresholds (-kt<value>, none = imcui's 0.015) in one job, the best per
+    method from the truth; the presets give each method one setup at 0.2."""
+    import numpy as _np
+    import pandas as _pd
+    import automatch_presets as P
+    import automatch_truthcheck as TC
+    d = os.path.join(tmp, 'kt_test')
+    os.makedirs(d, exist_ok=True)
+    rows = []
+    for m, best in (('imw-sfd2-nn', 0.1), ('imw-aliked-lg', 0.2)):
+        for kt in P.KT_TEST_VALUES:
+            name = m if kt == 0.015 else f'{m}-kt{str(kt).replace(".", "p")}'
+            rows.append({'rank': 0, 'channel': 'band4', 'sweep': 'win1024_nfauto', 'detector': name,
+                         'matcher': 'internal', 'ransac': 'lmeds45', 'truth_rmse_m': 100 + 400 * abs(kt - best),
+                         'truth_reached': 15, 'truth_total': 16, 'sec_per_window': 0.8 - kt})
+    rows.append({'rank': 0, 'channel': 'band4', 'sweep': 'win1024_nfauto', 'detector': 'imw-roma',
+                 'matcher': 'internal', 'ransac': 'lmeds45', 'truth_rmse_m': 90, 'truth_reached': 16,
+                 'truth_total': 16, 'sec_per_window': 1.0})
+    _pd.DataFrame(rows).to_csv(os.path.join(d, 'TRUTH_RANKING.csv'), index=False)
+    png = TC.threshold_plot(d)
+    out = _pd.read_csv(os.path.join(d, 'THRESHOLD_TEST.csv'))
+    best = out.loc[out.groupby('method')['score'].idxmin()].set_index('method')['kt'].to_dict()
+    job, _ = P.job_for('MV', '/d/G1A_MV_x.tif', '/r', '/o', '/t/pts_band4.csv', mode='slow')
+    kts = {d_: v.get('api.detect_threshold') for d_, v in job['detector_params'].items() if d_ in P.IMCUI_KEYPOINT}
+    check('threshold test: THRESHOLD_TEST.png, the best keypoint threshold per imcui method from the truth (dense '
+          'ones left out); a preset job runs each at the one measured threshold 0.2, SMNN at 0.9 only',
+          (os.path.exists(png), best, TC._kt_of('imw-alike-nn-kt0p05-fsp1'), set(map(tuple, kts.values())),
+           job['smnn_thresholds']),
+          (True, {'imw-aliked-lg': 0.2, 'imw-sfd2-nn': 0.1}, ('imw-alike-nn-fsp1', 0.05), {(0.2,)}, [0.9]))
 
 
 def speed_groups_check(tmp):

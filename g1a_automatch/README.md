@@ -1904,3 +1904,23 @@ median over the jobs, the bar the middle half of the jobs, and the colour the
 detector's group.
 
 Pack's detectors default to **as ticked in the main window**.
+
+## One setup per detector in the presets; the threshold test
+
+Each preset method runs once, with the setup it was ranked with
+(`automatch_presets.BEST_METHOD`, per sensor):
+- **kornia detectors:** one variant and one matcher, e.g. disk epipolar with
+  SMNN 0.9 for MV, sift with FGINN and its mutual check.
+- **imcui keypoint methods** (SFD2, ALIKED, DarkFeat, RDD, RIPE, LiftFeat,
+  D2Net, RoRD, SuperPoint …): keypoint threshold 0.2, the value every logged
+  run used, not imcui's own 0.015. ALIKE adds sub-pixel or multiscale and RoRD
+  multiscale where those measured better.
+- **SMNN:** one ratio, 0.9.
+- **RANSAC:** both MAGSAC and LMedS still run.
+
+**Threshold test** (full window, Detectors: *threshold test*): each ticked
+imcui keypoint method runs at keypoint thresholds 0.015, 0.05, 0.1, 0.2 and
+0.3 in the same job, here or packed for the server. With a truth file,
+`THRESHOLD_TEST.png` in the output folder compares truth error, truth points
+reached and time per window, and rings the best threshold per method. The
+values that win across test jobs then go into the presets automatch_run uses.

@@ -30,7 +30,7 @@ import argparse
 import glob
 import os
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 def run_folders(folder: str) -> List[str]:
@@ -219,6 +219,86 @@ def keypoint_plot(run: str) -> str:
     plt.close(fig)
     print(f'[KeypointTest] {len(w)} detector(s): truth error x{med:.2f}, time per window x{spd:.2f} -> {png}',
           flush=True)
+    return png
+
+
+def _kt_of(name: str) -> Tuple[str, float]:
+    """(the method without its keypoint threshold token, the threshold): imcui's
+    own 0.015 when the name carries no 'kt' token."""
+    import re
+    m = re.search(r'-kt(m?\d+(?:p\d+)?)', name)
+    if not m:
+        return name, 0.015
+    v = float(m.group(1).replace('m', '-').replace('p', '.'))
+    return name[:m.start()] + name[m.end():], v
+
+
+def threshold_plot(run: str) -> str:
+    """A threshold test (imcui keypoint methods at several keypoint thresholds,
+    -kt<value> in their names): per method, its best configuration's truth
+    RMSE, truth points reached and seconds per window at each threshold;
+    THRESHOLD_TEST.png (and THRESHOLD_TEST.csv, the numbers)."""
+    import pandas as pd
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    rk = os.path.join(run, 'TRUTH_RANKING.csv')
+    if not os.path.exists(rk):
+        return ''
+    t = pd.read_csv(rk)
+    t = t[t['detector'].astype(str).str.startswith('imw-')].copy()
+    if t.empty:
+        return ''
+    t[['method', 'kt']] = pd.DataFrame([_kt_of(str(d)) for d in t['detector']], index=t.index)
+    t = t[t['truth_reached'] > 0]
+    tot = float(t['truth_total'].max()) if len(t) else 0.0
+    t['score'] = t['truth_rmse_m'] * (tot / t['truth_reached']) ** 2
+    b = t.sort_values('score').groupby(['method', 'kt']).first().reset_index()
+    b = b[b.groupby('method')['kt'].transform('nunique') > 1]
+    if b.empty:
+        return ''
+    b[['method', 'kt', 'truth_rmse_m', 'truth_reached', 'truth_total', 'sec_per_window', 'score']].to_csv(
+        os.path.join(run, 'THRESHOLD_TEST.csv'), index=False)
+    best_kt = b.loc[b.groupby('method')['score'].idxmin()].set_index('method')['kt']
+    order = b.groupby('method')['score'].min().sort_values().index.tolist()
+    kts = sorted(b['kt'].unique())
+    ramp = ['#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#0f4a96', '#0e3d7e']
+    col = {k: ramp[min(len(ramp) - 1, i + max(0, len(ramp) - len(kts)))] for i, k in enumerate(kts)}
+    fig, axes = plt.subplots(1, 3, figsize=(14, 1.8 + 0.42 * len(order)), sharey=True,
+                             gridspec_kw={'width_ratios': [1.4, 1, 1]})
+    y = {m: i for i, m in enumerate(order)}
+    for ax, c, title, log in ((axes[0], 'truth_rmse_m', 'truth RMSE (m, log)', True),
+                              (axes[1], 'truth_reached', f'truth points reached (of {int(tot)})', False),
+                              (axes[2], 'sec_per_window', 'seconds per window', False)):
+        for m, g in b.groupby('method'):
+            g = g.sort_values('kt')
+            ax.plot(g[c], [y[m]] * len(g), color='#d6d4cd', lw=1.6, zorder=1)
+            for _, r in g.iterrows():
+                big = r['kt'] == best_kt[m]
+                ax.scatter([r[c]], [y[m]], s=70 if big else 40, color=col[r['kt']], zorder=3,
+                           edgecolors='#1f1f1d' if big else 'white', linewidths=1.2 if big else 0.8)
+        if log:
+            ax.set_xscale('log')
+        ax.set_title(title, fontsize=10, loc='left', color='#1f1f1d')
+        ax.grid(axis='x', color='#e7e6e2', lw=0.8, zorder=0)
+        for sp in ('top', 'right'):
+            ax.spines[sp].set_visible(False)
+    axes[0].set_yticks(range(len(order)))
+    axes[0].set_yticklabels([f'{m}  (best {best_kt[m]:g})' for m in order], fontsize=9)
+    axes[0].invert_yaxis()
+    from matplotlib.lines import Line2D
+    axes[0].legend(handles=[Line2D([], [], marker='o', ls='', color=col[k], ms=7, label=f'threshold {k:g}')
+                            for k in kts], loc='lower right', fontsize=8, frameon=False)
+    wins = best_kt.value_counts()
+    fig.suptitle('Threshold test: imcui keypoint methods at each keypoint threshold (ringed: the best per method) -- '
+                 + ', '.join(f'{k:g} best for {int(n)}' for k, n in wins.sort_index().items()),
+                 x=0.01, ha='left', fontsize=12, fontweight='bold')
+    fig.tight_layout()
+    png = os.path.join(run, 'THRESHOLD_TEST.png')
+    fig.savefig(png, dpi=150)
+    plt.close(fig)
+    print(f'[ThresholdTest] {len(order)} method(s); best threshold: '
+          + ', '.join(f'{m} {best_kt[m]:g}' for m in order) + f' -> {png}', flush=True)
     return png
 
 

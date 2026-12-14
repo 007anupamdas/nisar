@@ -2946,6 +2946,18 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         grp.addWidget(self.group_add)
         grp.addStretch(1)
         lay.addLayout(grp)
+        tst = QtWidgets.QHBoxLayout()
+        self.kt_test = QtWidgets.QCheckBox('threshold test: the ticked imcui keypoint methods at keypoint thresholds '
+                                           '0.015, 0.05, 0.1, 0.2, 0.3')
+        self.kt_test.setToolTip('A test run (here or packed for the server): each ticked imcui keypoint method '
+                                '(SFD2, ALIKED, DarkFeat, RDD, RIPE, LiftFeat, D2Net ...) runs once per keypoint '
+                                'threshold in the same job (0.015 is imcui\'s own, 0.2 the one the presets use). '
+                                'With a truth file, THRESHOLD_TEST.png in the output folder compares their truth '
+                                'error, truth points reached and time per window; the best value then goes into '
+                                'the presets automatch_run uses')
+        tst.addWidget(self.kt_test)
+        tst.addStretch(1)
+        lay.addLayout(tst)
         self.det_table = QtWidgets.QTableWidget(0, 5)
         self.det_table.setHorizontalHeaderLabels(['detector', 'source', 'matchers (check to run)',
                                                   'parameters', 'weights'])
@@ -3265,6 +3277,12 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self.channels.set_checked(list(j['channels'] or []))
         self.detector_params = {k: {p: list(v) for p, v in d.items()}
                                 for k, d in (j.get('detector_params') or {}).items()}
+        import automatch_presets as _P
+        kt = [k for k, d in self.detector_params.items()
+              if k in _P.IMCUI_KEYPOINT and d.get('api.detect_threshold') == list(_P.KT_TEST_VALUES)]
+        self.kt_test.setChecked(bool(kt))          # a saved threshold test: the checkbox, not the settings
+        for k in kt:
+            self.detector_params[k].pop('api.detect_threshold', None)
         self._pending_detectors = (list(j['detectors']), dict(j['matchers'] or {}))
         self._apply_detector_selection()
         self._refresh_param_summaries()
@@ -3386,7 +3404,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             'interior_skip_share': round(self.interior_skip.value() / 100.0, 2),
             'detectors': dets,
             'matchers': matchers,
-            'detector_params': {k: v for k, v in self.detector_params.items() if v},
+            'detector_params': self._test_params(dets),
             'smnn_thresholds': parse_float_list(self.smnn.text(), 'SMNN thresholds'),
             'weights_cache_dir': self.weights_cache.text(),
             'window_sizes': ['auto'] if self.win_auto.isChecked() else parse_int_list(self.windows.text(),
@@ -3450,6 +3468,17 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
 
     # ── channels ─────────────────────────────────────────────────────────────
     # ── detectors ────────────────────────────────────────────────────────────
+    def _test_params(self, dets) -> dict:
+        """The detector settings, with the threshold test's keypoint thresholds for the ticked imcui
+        keypoint methods when it is on (their other settings kept)."""
+        out = {k: v for k, v in self.detector_params.items() if v}
+        if getattr(self, 'kt_test', None) is not None and self.kt_test.isChecked():
+            import automatch_presets as _P
+            for d in dets:
+                if d in _P.IMCUI_KEYPOINT:
+                    out[d] = dict(out.get(d) or {}, **{'api.detect_threshold': list(_P.KT_TEST_VALUES)})
+        return out
+
     def select_detector_speeds(self, speeds, good_only: bool) -> None:
         """Tick the detectors of any combination of speed groups (detector_set),
         the groups re-read from the uploaded logs first."""

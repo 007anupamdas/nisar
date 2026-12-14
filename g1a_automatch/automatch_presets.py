@@ -32,6 +32,7 @@ BASIS = ('as of 2026-12-14: MV 44 truth jobs (up to 1149), HS 22, HV 16, ML 7; o
 COMMON: Dict = {
     'num_features': [None],                  # keypoints per window: auto
     'ransac_methods': ['magsac', 'lmeds'],
+    'smnn_thresholds': [0.9],                # SMNN at the ratio the ranking was measured with (one setup)
     'subcell_px': [512],
     'coarse_method': 'auto',
     'max_error_from_truth': True,            # with a truth file: the search range from it
@@ -168,20 +169,50 @@ SENSORS: Dict[str, Dict] = {
 }
 
 
-# Per detector, the matcher and variant that did best for the sensor (truth jobs:
-# the best mean per-job percentile), so a run tries that one method per detector
-# instead of every matcher (disk ran smnn, lgm, ada, mnn, ... before).
+# Per detector, the one setup (variant, matcher and their settings) that did
+# best for the sensor over its truth jobs (the best mean per-job percentile of
+# truth RMSE x (truth points / reached)^2, among setups run in at least half
+# of the jobs), so a run tries exactly that setup per detector: not every
+# matcher (disk ran smnn, lgm, ada, mnn, ... before), and the settings the
+# ranking was measured with (the imcui keypoint methods at keypoint threshold
+# 0.2, 'kt0p2', not imcui's own 0.015; SMNN at 0.9, FGINN with its mutual check).
+IMCUI_KEYPOINT = ('imw-sp-lg', 'imw-sp-nn', 'imw-sp-sg', 'imw-aliked-lg', 'imw-alike-nn', 'imw-r2d2-nn',
+                  'imw-rord-nn', 'imw-d2net-nn', 'imw-sfd2-nn', 'imw-rdd-nn', 'imw-liftfeat-nn', 'imw-ripe-nn',
+                  'imw-darkfeat-nn', 'imw-lanet-nn')
+IMCUI_KT = 0.2
+KT_TEST_VALUES = [0.015, 0.05, 0.1, 0.2, 0.3]      # the full window's threshold test: imcui's own, ..., the one in use
+
+
+def _imcui(extra: Dict[str, Dict]) -> Dict[str, Dict]:
+    """The imcui keypoint methods at the measured keypoint threshold, plus each
+    sensor's best extra settings (multiscale 'fm1', sub-pixel 'fsp1')."""
+    out = {d: {'api.detect_threshold': [IMCUI_KT]} for d in IMCUI_KEYPOINT}
+    for d, v in extra.items():
+        out[d] = dict(out.get(d, {}), **v)
+    return out
+
+
 BEST_METHOD: Dict[str, Dict] = {
     'MV': {'matchers': {'dedode': 'lgm', 'disk': 'smnn', 'dog': 'lgm', 'gftt': 'smnn', 'hessian': 'ada', 'keynet': 'lgm', 'sift': 'fginn'},
-           'detector_params': {'dedode': {'detector_weights': ['L-upright'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']}}},
+           'detector_params': {'dedode': {'detector_weights': ['L-upright'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']},
+                               'sift': {'fginn.mutual': [True]},
+                               **_imcui({'imw-alike-nn': {'feature.sub_pixel': [True]}, 'imw-rord-nn': {'feature.multiscale': [True]}})}},
     'HS': {'matchers': {'dedode': 'lgm', 'disk': 'smnn', 'dog': 'smnn', 'gftt': 'smnn', 'hessian': 'smnn', 'keynet': 'lgm', 'sift': 'fginn'},
-           'detector_params': {'dedode': {'detector_weights': ['L-C4-v2'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']}}},
+           'detector_params': {'dedode': {'detector_weights': ['L-C4-v2'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']},
+                               'sift': {'fginn.mutual': [True]},
+                               **_imcui({'imw-alike-nn': {'feature.multiscale': [True], 'feature.sub_pixel': [True]}})}},
     'HV': {'matchers': {'dedode': 'lgm', 'disk': 'mnn', 'dog': 'lgm', 'gftt': 'mnn', 'hessian': 'smnn', 'keynet': 'ada', 'sift': 'smnn'},
-           'detector_params': {'dedode': {'detector_weights': ['L-C4'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['depth']}, 'dog': {'descriptor': ['hardnet']}}},
-    'C3': {'matchers': {'dedode': 'lgm', 'disk': 'smnn', 'dog': 'ada', 'gftt': 'smnn', 'hessian': 'ada', 'keynet': 'lgm', 'sift': 'fginn'},
-           'detector_params': {'dedode': {'detector_weights': ['L-upright'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['sosnet']}}},
+           'detector_params': {'dedode': {'detector_weights': ['L-C4'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['depth']}, 'dog': {'descriptor': ['hardnet']},
+                               **_imcui({'imw-alike-nn': {'feature.multiscale': [True]}, 'imw-rord-nn': {'feature.multiscale': [True]}})}},
+    'C3': {'matchers': {'dedode': 'lgm', 'disk': 'smnn', 'dog': 'lgm', 'gftt': 'smnn', 'hessian': 'ada', 'keynet': 'lgm', 'sift': 'fginn'},
+           'detector_params': {'dedode': {'detector_weights': ['L-upright'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']},
+                               'sift': {'fginn.mutual': [True]},
+                               **_imcui({'imw-alike-nn': {'feature.sub_pixel': [True]}, 'imw-rord-nn': {'feature.multiscale': [True]}})}},
+    # ML: the kornia detectors as HS (too few ML jobs ran them); the imcui ones from its own 7 jobs
     'ML': {'matchers': {'dedode': 'lgm', 'disk': 'smnn', 'dog': 'smnn', 'gftt': 'smnn', 'hessian': 'smnn', 'keynet': 'lgm', 'sift': 'fginn'},
-           'detector_params': {'dedode': {'detector_weights': ['L-C4-v2'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']}}},
+           'detector_params': {'dedode': {'detector_weights': ['L-C4-v2'], 'descriptor_weights': ['B-upright']}, 'disk': {'checkpoint': ['epipolar']}, 'dog': {'descriptor': ['hardnet']},
+                               'sift': {'fginn.mutual': [True]},
+                               **_imcui({'imw-alike-nn': {'feature.sub_pixel': [True]}, 'imw-rord-nn': {'feature.multiscale': [True]}})}},
 }
 
 

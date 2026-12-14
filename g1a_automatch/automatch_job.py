@@ -2452,6 +2452,13 @@ def _finish_job(job: Dict, out_root: str, scene, manifest: List[Dict], t_job: fl
             TC.keypoint_plot(out_root)
         except Exception as e:
             print(f'[Job] KEYPOINT_TEST.png not drawn: {type(e).__name__}: {e}')
+    if job['truth_csv'] and any(len((p or {}).get('api.detect_threshold') or []) > 1
+                                for p in (job.get('detector_params') or {}).values()):   # a threshold test
+        try:
+            import automatch_truthcheck as TC
+            TC.threshold_plot(out_root)
+        except Exception as e:
+            print(f'[Job] THRESHOLD_TEST.png not drawn: {type(e).__name__}: {e}')
     emit({'event': 'done', 'manifest': man_path, 'best': best_files, 'truth': truth_files, 'cross': cross,
           'minutes': round((time.time() - t_job) / 60.0, 2)})
     print(f'[Job] done in {(time.time() - t_job) / 60.0:.1f} min; manifest {man_path}')
