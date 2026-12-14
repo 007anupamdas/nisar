@@ -97,19 +97,12 @@ def _folder_index(folder: str) -> Dict:
     return idx
 
 
-def product_metadata(path: str, max_mb: float = 20.0) -> List[str]:
-    """The product's metadata beside its image: the .txt and .xml files of
-    its folder (BAND_META.txt, *_meta.xml ...; not the GDAL .aux.xml), each
-    under max_mb."""
-    import glob
-    folder = os.path.dirname(os.path.abspath(path))
-    out = []
-    for f in sorted(glob.glob(os.path.join(folder, '*'))):
-        low = f.lower()
-        if (low.endswith(('.txt', '.xml')) and not low.endswith('.aux.xml') and os.path.isfile(f)
-                and os.path.getsize(f) <= max_mb * 1e6):
-            out.append(f)
-    return out
+def product_metadata(path: str) -> List[str]:
+    """The product's metadata files (.txt / .xml) wherever the run reads them
+    (automatch_presets.meta_files: named after the product beside it, above
+    or in a sibling folder; the folder's own BAND_META.txt)."""
+    import automatch_presets as P
+    return P.meta_files(path)
 
 
 def companions(path: str) -> List[str]:

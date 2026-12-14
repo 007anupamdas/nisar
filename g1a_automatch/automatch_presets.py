@@ -284,22 +284,96 @@ def sensor_of(path: str) -> str:
     return ''
 
 
-def product_meta(path: str) -> Dict[str, str]:
-    """BAND_META.txt (or *_metaFile.txt) of the product folder an input lies
-    in, as key: value ({} when there is none)."""
-    folder = os.path.dirname(os.path.abspath(path)) if path else ''
-    if not folder or not os.path.isdir(folder):
-        return {}
-    import glob
-    cands = [os.path.join(folder, 'BAND_META.txt')] + sorted(glob.glob(os.path.join(folder, '*meta*.txt'))) + sorted(
-        glob.glob(os.path.join(folder, '*META*.txt')))
-    for p in cands:
-        if os.path.isfile(p):
-            try:
-                import automatch_target as TG
-                return TG.read_band_meta(p)
-            except Exception:
+_IMAGE_EXTS = ('.tif', '.tiff', '.img', '.vrt', '.jp2')
+_META_MAX_BYTES = 20_000_000
+
+
+def _product_key(stem: str) -> str:
+    """The part of an image's name its metadata files share: the G1A product ID
+    (G1AHS026111205EX000006 of G1AHS026111205EX000006_S081557_..._ort), else
+    the name up to its last '_' word, else the name."""
+    s = stem.lower()
+    m = re.match(r'(g1a_?[a-z]{2}[0-9a-z]{6,})', s)
+    if m:
+        return m.group(1)
+    return s.rsplit('_', 1)[0] if '_' in s and len(s.rsplit('_', 1)[0]) >= 8 else s
+
+
+def meta_files(path: str, exts=('.txt', '.xml')) -> List[str]:
+    """The metadata files (.txt / .xml) of the image `path` (a tif, or a product
+    folder: its image), best first: files named after the product (its ID or
+    the tif's name) in the tif's folder, the folder above, its sibling folders
+    (IMAGE/ beside META/) and its subfolders; then, when the tif's folder holds
+    only this image, that folder's other .txt / .xml (BAND_META.txt). Not the
+    GDAL .aux.xml, nor files over 20 MB."""
+    if not path:
+        return []
+    try:
+        path = input_raster(path)[0]
+    except OSError:
+        return []
+    p = os.path.abspath(path)
+    here = p if os.path.isdir(p) else os.path.dirname(p)
+    if not os.path.isdir(here):
+        return []
+    stem = os.path.splitext(os.path.basename(p))[0].lower()
+    key = _product_key(stem)
+    up = os.path.dirname(here)
+    folders = [here]
+    try:
+        folders += sorted(os.path.join(here, d) for d in os.listdir(here) if os.path.isdir(os.path.join(here, d)))
+    except OSError:
+        pass
+    if up and up != here:
+        folders.append(up)
+        try:
+            folders += sorted(os.path.join(up, d) for d in os.listdir(up)
+                              if os.path.isdir(os.path.join(up, d)) and os.path.join(up, d) != here)[:50]
+        except OSError:
+            pass
+    exts = tuple(e.lower() for e in exts)
+    named, generic = [], []
+    try:
+        own_images = [f for f in os.listdir(here) if f.lower().endswith(_IMAGE_EXTS)
+                      and not _NOT_IMAGE.search(os.path.splitext(f)[0])]
+    except OSError:
+        own_images = []
+    alone = len(own_images) <= 1
+    for d in dict.fromkeys(folders):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            low = n.lower()
+            f = os.path.join(d, n)
+            if not low.endswith(exts) or low.endswith('.aux.xml') or not os.path.isfile(f):
                 continue
+            try:
+                if os.path.getsize(f) > _META_MAX_BYTES:
+                    continue
+            except OSError:
+                continue
+            if low.startswith(stem) or low.startswith(key):
+                named.append(f)
+            elif d == here and alone:
+                generic.append(f)
+    # BAND_META.txt first among the folder's generic files
+    generic.sort(key=lambda f: (os.path.basename(f).lower() != 'band_meta.txt',))
+    return named + generic
+
+
+def product_meta(path: str) -> Dict[str, str]:
+    """The product's key = value metadata (BAND_META.txt, <product>_meta.txt
+    ...: meta_files) of an input, as key: value ({} when there is none)."""
+    for p in meta_files(path, ('.txt',)):
+        try:
+            import automatch_target as TG
+            meta = TG.read_band_meta(p)
+        except Exception:
+            continue
+        if meta:
+            return meta
     return {}
 
 
@@ -317,23 +391,11 @@ def _res_value(v) -> Optional[float]:
 
 def meta_resolution(path: str) -> Tuple[Optional[float], str]:
     """(pixel size in metres, where it came from) from the product's own
-    metadata beside the input (its folder, then the folder above): a .txt
-    with OutputResolutionAcross = <m>, else an .xml with OUTPUT_RESOLUTION
-    (element or attribute); (None, '') when neither has it."""
-    import glob
-    here = os.path.dirname(os.path.abspath(path)) if path else ''
-    if not here or not os.path.isdir(here):
-        return None, ''
-    folders = [here] + ([os.path.dirname(here)] if os.path.dirname(here) != here else [])
-    stem = os.path.splitext(os.path.basename(path))[0].lower()
-
-    def files(ext):                       # the input's own metadata first
-        out = []
-        for d in folders:
-            fs = sorted(glob.glob(os.path.join(d, '*' + ext)) + glob.glob(os.path.join(d, '*' + ext.upper())))
-            fs = [f for f in dict.fromkeys(fs) if not f.lower().endswith('.aux.xml')]
-            out += sorted(fs, key=lambda f: (not os.path.basename(f).lower().startswith(stem[:12]), f))
-        return out
+    metadata (meta_files: named after the product, beside it, above or in a
+    sibling folder): a .txt with OutputResolutionAcross = <m>, else an .xml
+    with OUTPUT_RESOLUTION (element or attribute); (None, '') when neither."""
+    def files(ext):
+        return meta_files(path, (ext,))
     for f in files('.txt'):
         try:
             with open(f, encoding='utf-8', errors='replace') as h:
