@@ -75,8 +75,8 @@ SPEED_SOURCE = ''
 
 def _speed_groups(log_dir: str = ''):
     """Fast / medium / slow by the seconds per window measured in the uploaded
-    logs (automatch_presets.detector_seconds: fast up to 0.5 s, medium under
-    1 s, slow 1 s or more); 'good': in the top 20 of any sensor's ranked list;
+    logs (automatch_presets.detector_seconds: fast up to 2 s, medium 2-5 s,
+    slow more than 5 s); 'good': in the top 20 of any sensor's ranked list;
     'server': good and not slow."""
     global SPEED_SOURCE
     import automatch_presets as _P
@@ -111,9 +111,9 @@ def detector_set(speeds, good_only: bool) -> List[str]:
 
 DETECTOR_GROUP_HELP = {
     'server': 'For the server: the fast and medium detectors that ranked well (no slow one)',
-    'fast': 'Up to 0.5 s per window: the median over the uploaded logs (g1a_automatch/log, TRUTH_RANKING_<job>.csv), '
+    'fast': 'Up to 2 s per window: the median over the uploaded logs (g1a_automatch/log, TRUTH_RANKING_<job>.csv), '
             're-read when new ones are there',
-    'medium': '0.5-1 s per window', 'slow': '1 s or more per window (RoMa family, ASpanFormer, OmniGlue, ...)',
+    'medium': '2-5 s per window', 'slow': 'More than 5 s per window (RDD-dense, OmniGlue)',
     'all': 'Every offered detector', 'none': 'Untick all',
     'good': 'In the top 20 of any sensor\'s ranked list (the presets: accuracy against the truth, under 1 s per '
             'window for that sensor)',
@@ -2919,7 +2919,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         grp = QtWidgets.QHBoxLayout()
         grp.addWidget(QtWidgets.QLabel('Select:'))
         self.speed_boxes = {}
-        for label, key in (('Fast (≤ 0.5 s/window)', 'fast'), ('Medium (0.5-1 s)', 'medium'), ('Slow (≥ 1 s)', 'slow')):
+        for label, key in (('Fast (≤ 2 s/window)', 'fast'), ('Medium (2-5 s)', 'medium'), ('Slow (> 5 s)', 'slow')):
             cb = QtWidgets.QCheckBox(label)
             cb.setToolTip(DETECTOR_GROUP_HELP.get(key, ''))
             cb.setChecked(key != 'slow')

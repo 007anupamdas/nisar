@@ -2512,11 +2512,13 @@ def test_gui_dialog():
         none = w._selected_detectors()[0] if any(w._selectable(r) for r in range(w.det_table.rowCount())) else []
         combo = G.detector_set(['fast', 'slow'], False)
         check('gui: speed groups by the measured seconds per window combine (fast + slow; ranked-well filter); '
-              'disk, sift, dog fast; fast + medium that ranked well has disk',
+              'disk, sift, dog, RoMa fast (up to 2 s); fast + medium that ranked well has disk; slow only over 5 s',
               (set(G.DETECTOR_GROUPS['fast']) <= set(combo), set(G.DETECTOR_GROUPS['slow']) <= set(combo),
                'imw-minima-roma' in combo, 'sift' in G.detector_set(['slow'], True),
                all(d in G.DETECTOR_GROUPS['fast'] for d in ('disk', 'sift', 'dog')),
-               'disk' in G.detector_set(['fast', 'medium'], True)), (True, True, True, False, True, True))
+               'disk' in G.detector_set(['fast', 'medium'], True),
+               sorted(G.DETECTOR_GROUPS['slow']), 'imw-minima-roma' in G.DETECTOR_GROUPS['fast']),
+              (True, True, True, False, True, True, ['imw-omniglue', 'imw-rdd-dense'], True))
         check('gui: detector groups tick at once (fast; slow added; none clears)',
               (bool(fast) == bool(set(fast) & set(G.DETECTOR_GROUPS['fast'])) and set(fast) <= set(G.DETECTOR_GROUPS['fast']),
                set(fast) <= set(both), none), (True, True, []))
@@ -3008,7 +3010,7 @@ def speed_groups_check(tmp):
     import automatch_presets as P
     d = os.path.join(tmp, 'speedlogs')
     os.makedirs(d, exist_ok=True)
-    for j, (a, b) in enumerate([(0.3, 2.0), (0.4, 2.2), (0.5, 1.8)]):
+    for j, (a, b) in enumerate([(0.3, 6.0), (0.4, 6.2), (0.5, 5.8)]):
         _pd.DataFrame({'detector': ['disk', 'disk_epipolar', 'imw-roma'], 'sec_per_window': [a, a + 0.1, b],
                        'rank': [1, 2, 3]}).to_csv(os.path.join(d, f'TRUTH_RANKING_{900 + j}.csv'), index=False)
     s1, src1 = P.detector_seconds(d)
@@ -3018,11 +3020,11 @@ def speed_groups_check(tmp):
         os.path.join(d, 'TRUTH_RANKING_904.csv'), index=False)
     s2, _ = P.detector_seconds(d)
     s3, src3 = P.detector_seconds(os.path.join(tmp, 'no_logs_here'))
-    check('speed groups from the uploaded logs: disk 0.45 s fast, roma 2 s slow; re-read after new logs; the '
-          'built-in table without logs',
-          (s1, '3 uploaded job' in src1, P.speed_group('disk', s1), P.speed_group('imw-roma', s1), s2['disk'],
-           'built-in' in src3, P.speed_group('disk', s3)),
-          ({'disk': 0.45, 'imw-roma': 2.0}, True, 'fast', 'slow', 0.55, True, 'fast'))
+    check('speed groups from the uploaded logs: disk 0.45 s fast, roma 6 s slow (over 5 s), 3 s medium; re-read '
+          'after new logs; the built-in table without logs',
+          (s1, '3 uploaded job' in src1, P.speed_group('disk', s1), P.speed_group('imw-roma', s1),
+           P.speed_group('imw-roma', {'imw-roma': 3.0}), s2['disk'], 'built-in' in src3, P.speed_group('disk', s3)),
+          ({'disk': 0.45, 'imw-roma': 6.0}, True, 'fast', 'slow', 'medium', 0.55, True, 'fast'))
 
 
 def tif_meta_check(tmp):

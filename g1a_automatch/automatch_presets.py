@@ -480,7 +480,7 @@ DETECTOR_SECONDS = {
     'imw-sp-sg': 0.98, 'imw-minima-roma': 1.08, 'imw-roma': 1.08, 'imw-gim-roma': 1.12, 'imw-rdd-nn': 1.14,
     'imw-r2d2-nn': 1.19, 'imw-aspanformer': 1.24, 'imw-d2net-nn': 1.50, 'imw-rord-nn': 1.71, 'imw-gim-dkm': 1.84,
     'imw-dad-roma': 1.86, 'imw-rdd-dense': 8.16, 'imw-omniglue': 21.89}
-SPEED_LIMITS_S = {'fast': 0.5, 'medium': 1.0}           # fast <= 0.5 s per window < medium < 1 s <= slow
+SPEED_LIMITS_S = {'fast': 2.0, 'medium': 5.0}           # fast <= 2 s per window < medium <= 5 s < slow
 LOG_DIR = os.path.join(HERE, 'log')                     # the uploaded logs (TRUTH_RANKING_<job>.csv)
 _SECONDS_CACHE: Dict[str, Tuple] = {}
 
@@ -545,7 +545,7 @@ def speed_group(det: str, seconds: Optional[Dict[str, float]] = None) -> str:
     t = (seconds if seconds is not None else detector_seconds()[0]).get(det)
     if t is None:
         return 'slow'
-    return 'fast' if t <= SPEED_LIMITS_S['fast'] else 'medium' if t < SPEED_LIMITS_S['medium'] else 'slow'
+    return 'fast' if t <= SPEED_LIMITS_S['fast'] else 'medium' if t <= SPEED_LIMITS_S['medium'] else 'slow'
 
 
 def ranked_well(top: int = 20) -> List[str]:

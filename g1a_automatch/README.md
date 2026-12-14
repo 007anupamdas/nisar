@@ -1886,9 +1886,9 @@ group") come from the uploaded logs. For each `TRUTH_RANKING_<job>.csv` in
 `g1a_automatch/log`, the run takes each detector's median seconds per window,
 then the median over the jobs. The groups are:
 
-- **fast:** up to 0.5 s per window
-- **medium:** 0.5 to 1 s
-- **slow:** 1 s or more
+- **fast:** up to 2 s per window
+- **medium:** 2 to 5 s
+- **slow:** more than 5 s
 
 The groups are re-read whenever new logs are added. Without logs, a built-in
 table (jobs up to 1121) is used. "Only those that ranked well" means in the top
