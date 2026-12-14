@@ -301,11 +301,10 @@ def _product_key(stem: str) -> str:
 
 def meta_files(path: str, exts=('.txt', '.xml')) -> List[str]:
     """The metadata files (.txt / .xml) of the image `path` (a tif, or a product
-    folder: its image), best first: files named after the product (its ID or
-    the tif's name) in the tif's folder, the folder above, its sibling folders
-    (IMAGE/ beside META/) and its subfolders; then, when the tif's folder holds
-    only this image, that folder's other .txt / .xml (BAND_META.txt). Not the
-    GDAL .aux.xml, nor files over 20 MB."""
+    folder: its image) in the tif's own folder only, best first: files named
+    after the product (its ID or the tif's name); then, when the folder holds
+    only this image, its other .txt / .xml (BAND_META.txt). Not the GDAL
+    .aux.xml, nor files over 20 MB."""
     if not path:
         return []
     try:
@@ -318,19 +317,7 @@ def meta_files(path: str, exts=('.txt', '.xml')) -> List[str]:
         return []
     stem = os.path.splitext(os.path.basename(p))[0].lower()
     key = _product_key(stem)
-    up = os.path.dirname(here)
-    folders = [here]
-    try:
-        folders += sorted(os.path.join(here, d) for d in os.listdir(here) if os.path.isdir(os.path.join(here, d)))
-    except OSError:
-        pass
-    if up and up != here:
-        folders.append(up)
-        try:
-            folders += sorted(os.path.join(up, d) for d in os.listdir(up)
-                              if os.path.isdir(os.path.join(up, d)) and os.path.join(up, d) != here)[:50]
-        except OSError:
-            pass
+    folders = [here]                      # the tif's own folder only
     exts = tuple(e.lower() for e in exts)
     named, generic = [], []
     try:
@@ -391,8 +378,7 @@ def _res_value(v) -> Optional[float]:
 
 def meta_resolution(path: str) -> Tuple[Optional[float], str]:
     """(pixel size in metres, where it came from) from the product's own
-    metadata (meta_files: named after the product, beside it, above or in a
-    sibling folder): a .txt with OutputResolutionAcross = <m>, else an .xml
+    metadata (meta_files: in the tif's folder): a .txt with OutputResolutionAcross = <m>, else an .xml
     with OUTPUT_RESOLUTION (element or attribute); (None, '') when neither."""
     def files(ext):
         return meta_files(path, (ext,))

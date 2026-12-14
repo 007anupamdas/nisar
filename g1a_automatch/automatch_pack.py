@@ -99,8 +99,8 @@ def _folder_index(folder: str) -> Dict:
 
 def product_metadata(path: str) -> List[str]:
     """The product's metadata files (.txt / .xml) wherever the run reads them
-    (automatch_presets.meta_files: named after the product beside it, above
-    or in a sibling folder; the folder's own BAND_META.txt)."""
+    (automatch_presets.meta_files: in the tif's folder, named after the
+    product, or the folder's BAND_META.txt when it holds only this image)."""
     import automatch_presets as P
     return P.meta_files(path)
 

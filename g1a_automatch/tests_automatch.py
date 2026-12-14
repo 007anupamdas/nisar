@@ -2992,8 +2992,8 @@ def auto_windows_check(tmp):
 
 
 def tif_meta_check(tmp):
-    """A tif chosen itself: its metadata found by the product's name beside it,
-    in a sibling folder (IMAGE/ beside META/) or above; a folder of several
+    """A tif chosen itself: its metadata from the tif's own folder only (named
+    after the product), not from folders above or beside; a folder of several
     images does not lend one product's BAND_META.txt to another."""
     import numpy as _np
     import rasterio as _rio
@@ -3011,11 +3011,16 @@ def tif_meta_check(tmp):
         return p
     prod = os.path.join(tmp, 'tifmeta', 'G1AHV026111204EX000004_prod')
     a = tif(os.path.join(prod, 'IMAGE'), 'G1AHV026111204EX000004_S064024_ort.tif')
-    os.makedirs(os.path.join(prod, 'META'), exist_ok=True)
-    with open(os.path.join(prod, 'META', 'G1AHV026111204EX000004_meta.xml'), 'w') as f:
+    with open(os.path.join(prod, 'IMAGE', 'G1AHV026111204EX000004_meta.xml'), 'w') as f:
         f.write('<P><OUTPUT_RESOLUTION>321</OUTPUT_RESOLUTION></P>')
-    with open(os.path.join(prod, 'META', 'G1AHV026111204EX000004.txt'), 'w') as f:
+    with open(os.path.join(prod, 'IMAGE', 'G1AHV026111204EX000004.txt'), 'w') as f:
         f.write('Sensor=HV\nOutputResolutionAcross=320.5\n')
+    with open(os.path.join(prod, 'BAND_META.txt'), 'w') as f:          # above: not read
+        f.write('OutputResolutionAcross=999\n')
+    os.makedirs(os.path.join(prod, 'META'), exist_ok=True)
+    c = tif(os.path.join(prod, 'IMAGE2'), 'G1AHV026111204EX000009_ort.tif')
+    with open(os.path.join(prod, 'META', 'G1AHV026111204EX000009_meta.xml'), 'w') as f:   # beside: not read
+        f.write('<P><OUTPUT_RESOLUTION>777</OUTPUT_RESOLUTION></P>')
     shared = os.path.join(tmp, 'tifmeta', 'many')
     b = tif(shared, 'G1AHS026111205EX000001_ort.tif')
     tif(shared, 'G1AHS026111205EX000002_ort.tif')
@@ -3024,10 +3029,11 @@ def tif_meta_check(tmp):
     ra, wa = P.meta_resolution(a)
     files_a = sorted(os.path.basename(x) for x in K.product_metadata(a))
     jb, nb = J.auto_resolution({'input_path': b})
-    check('a tif chosen: its metadata by the product\'s name in a sibling META/ folder (.txt first: 320.5 m), Pack '
-          'copies both; in a folder of several images another\'s BAND_META.txt is not used (the tif grid instead)',
-          (ra, 'OutputResolutionAcross' in wa, files_a, P.product_meta(a).get('Sensor'), 'from the tif' in nb),
-          (320.5, True, ['G1AHV026111204EX000004.txt', 'G1AHV026111204EX000004_meta.xml'], 'HV', True))
+    check('a tif chosen: its metadata from its own folder only (.txt first: 320.5 m; not the folder above or a '
+          'sibling META/), Pack copies both; in a folder of several images another\'s BAND_META.txt is not used',
+          (ra, 'OutputResolutionAcross' in wa, files_a, P.product_meta(a).get('Sensor'), P.meta_resolution(c)[0],
+           'from the tif' in nb),
+          (320.5, True, ['G1AHV026111204EX000004.txt', 'G1AHV026111204EX000004_meta.xml'], 'HV', None, True))
 
 
 def input_folder_check(tmp):

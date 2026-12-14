@@ -657,13 +657,11 @@ if several images remain, the largest is used and the log names the others
 (choose the file itself for another). Pack copies the product's .txt / .xml
 files with the image. A folder holding an .h5 is still read as a NISAR scene.
 
-**A tif chosen itself** gets its metadata the same way. The run looks for
-.txt / .xml files named after the product (its G1A ID, or the tif's name) in
-the tif's folder, its subfolders, the folder above and that folder's other
-subfolders (`IMAGE/x.tif` beside `META/x.xml`). A generic name such as
-`BAND_META.txt` counts only in the tif's own folder, and only when that folder
-holds no other image, so one product never takes another's metadata. Pack
-copies the files it finds.
+**A tif chosen itself** gets its metadata from its own folder only (not the
+folder above or beside it): .txt / .xml files named after the product (its
+G1A ID, or the tif's name). A generic name such as `BAND_META.txt` counts only
+when that folder holds no other image, so one product never takes another's
+metadata. Pack copies the files it finds.
 
 An input in lon/lat (a G1A `_ort` / `_sys` product: its pixel size is in
 degrees) takes its working resolution, in this order, from:
