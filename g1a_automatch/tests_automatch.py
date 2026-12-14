@@ -2511,15 +2511,23 @@ def test_gui_dialog():
         w.select_detector_group('none')
         none = w._selected_detectors()[0] if any(w._selectable(r) for r in range(w.det_table.rowCount())) else []
         combo = G.detector_set(['fast', 'slow'], False)
-        check('gui: speed groups combine (fast + slow; ranked-well filter)',
+        check('gui: speed groups by the measured seconds per window combine (fast + slow; ranked-well filter); '
+              'disk, sift, dog fast; fast + medium that ranked well has disk',
               (set(G.DETECTOR_GROUPS['fast']) <= set(combo), set(G.DETECTOR_GROUPS['slow']) <= set(combo),
-               'imw-minima-roma' in combo, 'sift' in G.detector_set(['slow'], True)), (True, True, False, False))
+               'imw-minima-roma' in combo, 'sift' in G.detector_set(['slow'], True),
+               all(d in G.DETECTOR_GROUPS['fast'] for d in ('disk', 'sift', 'dog')),
+               'disk' in G.detector_set(['fast', 'medium'], True)), (True, True, True, False, True, True))
         check('gui: detector groups tick at once (fast; slow added; none clears)',
               (bool(fast) == bool(set(fast) & set(G.DETECTOR_GROUPS['fast'])) and set(fast) <= set(G.DETECTOR_GROUPS['fast']),
                set(fast) <= set(both), none), (True, True, []))
         for r, st in enumerate(before):
             w.det_table.item(r, 0).setCheckState(st)
         pk = w.pack_dialog(run=False)
+        pk.use_window.setChecked(True)
+        pw = pk.args()[0]
+        check('gui pack: by default the detectors ticked in the main window (no detector override sent)',
+              (pk.server_set.isChecked(), pk.all_det.isChecked(), any(x.startswith('detectors=') for x in pw)),
+              (False, False, False))
         pk.all_det.setChecked(False)
         pk.server_set.setChecked(True)
         for k, on in (('fast', True), ('medium', True), ('slow', False)):
@@ -2528,7 +2536,7 @@ def test_gui_dialog():
         pa = pk.args()[0]
         sv = json.loads(pa[pa.index('--set') + 1].split('=', 1)[1]) if '--set' in pa else []
         check('gui pack: the server set: fast and medium detectors that ranked well, no slow ones',
-              (bool(sv), not (set(sv) & set(G.DETECTOR_GROUPS['slow'])), 'imw-minima-roma' in sv, 'sift' in sv),
+              (bool(sv), not (set(sv) & set(G.DETECTOR_GROUPS['slow'])), 'disk' in sv, 'imw-omniglue' in sv),
               (True, True, True, False))
         check('gui: shared coarse fields reach the job', (w.get_job()['coarse_shared'], w.get_job()['coarse_detectors']),
               (False, ['imw-topicfm', 'loftr']))
@@ -2878,6 +2886,7 @@ def test_truth_per_band(tmp):
     band_from_truth_name_check(tmp)
     input_folder_check(tmp)
     tif_meta_check(tmp)
+    speed_groups_check(tmp)
     check('truth per band: the suffixes of a channel; the file of each band',
           (T.band_suffixes('band4')[:4],
            os.path.basename(T.truth_for_channel(b4, 'band4')), os.path.basename(T.truth_for_channel(b4, 'band5')),
@@ -2989,6 +2998,31 @@ def auto_windows_check(tmp):
           'above 20 km), 1024 for an unknown sensor; sizes given are kept',
           (mv['window_sizes'], hs['window_sizes'], mvb['window_sizes'], man['window_sizes'], unk['window_sizes'],
            'auto' in n1, n3), ([1024], [512], [2048], [512, 1024], [1024], True, ''))
+
+
+def speed_groups_check(tmp):
+    """Speed groups from the uploaded logs: each detector's median seconds per
+    window per job, then over the jobs (at least 3); re-read when a log is
+    added; the built-in table without logs."""
+    import pandas as _pd
+    import automatch_presets as P
+    d = os.path.join(tmp, 'speedlogs')
+    os.makedirs(d, exist_ok=True)
+    for j, (a, b) in enumerate([(0.3, 2.0), (0.4, 2.2), (0.5, 1.8)]):
+        _pd.DataFrame({'detector': ['disk', 'disk_epipolar', 'imw-roma'], 'sec_per_window': [a, a + 0.1, b],
+                       'rank': [1, 2, 3]}).to_csv(os.path.join(d, f'TRUTH_RANKING_{900 + j}.csv'), index=False)
+    s1, src1 = P.detector_seconds(d)
+    _pd.DataFrame({'detector': ['disk', 'imw-roma'], 'sec_per_window': [3.0, 0.2]}).to_csv(
+        os.path.join(d, 'TRUTH_RANKING_903.csv'), index=False)
+    _pd.DataFrame({'detector': ['disk', 'imw-roma'], 'sec_per_window': [3.0, 0.2]}).to_csv(
+        os.path.join(d, 'TRUTH_RANKING_904.csv'), index=False)
+    s2, _ = P.detector_seconds(d)
+    s3, src3 = P.detector_seconds(os.path.join(tmp, 'no_logs_here'))
+    check('speed groups from the uploaded logs: disk 0.45 s fast, roma 2 s slow; re-read after new logs; the '
+          'built-in table without logs',
+          (s1, '3 uploaded job' in src1, P.speed_group('disk', s1), P.speed_group('imw-roma', s1), s2['disk'],
+           'built-in' in src3, P.speed_group('disk', s3)),
+          ({'disk': 0.45, 'imw-roma': 2.0}, True, 'fast', 'slow', 0.55, True, 'fast'))
 
 
 def tif_meta_check(tmp):

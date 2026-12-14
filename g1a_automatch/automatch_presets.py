@@ -468,6 +468,85 @@ def parse_bands(text: str) -> List[str]:
 SENSOR_RES_M = {'MV': 42.0, 'HS': 191.0, 'HV': 320.0, 'ML': 1180.0}
 
 
+# Median seconds per window of each detector, over every uploaded job with a
+# truth ranking up to 1121 (all sensors): the fallback when the uploaded logs
+# are not there (detector_seconds reads them).
+DETECTOR_SECONDS = {
+    'loftr-windoor': 0.15, 'loftr-windoornew': 0.16, 'sift': 0.34, 'dog': 0.35, 'gftt': 0.38, 'hessian': 0.39,
+    'disk': 0.40, 'imw-sp-nn': 0.41, 'imw-alike-nn': 0.44, 'imw-lanet-nn': 0.47, 'imw-xfeat-dense': 0.47,
+    'imw-darkfeat-nn': 0.50, 'imw-liftfeat-nn': 0.54, 'keynet': 0.57, 'imw-sfd2-nn': 0.57, 'imw-xoftr': 0.59,
+    'loftr': 0.59, 'imw-eloftr': 0.60, 'dedode': 0.65, 'imw-sp-lg': 0.70, 'imw-minima-loftr': 0.71,
+    'imw-aliked-lg': 0.74, 'imw-xfeat-lg': 0.78, 'imw-topicfm': 0.83, 'imw-ripe-nn': 0.85, 'imw-dkm': 0.94,
+    'imw-sp-sg': 0.98, 'imw-roma': 1.08, 'imw-minima-roma': 1.08, 'imw-gim-roma': 1.13, 'imw-rdd-nn': 1.14,
+    'imw-r2d2-nn': 1.19, 'imw-aspanformer': 1.24, 'imw-d2net-nn': 1.50, 'imw-rord-nn': 1.71,
+    'imw-gim-dkm': 1.84, 'imw-dad-roma': 1.86, 'imw-rdd-dense': 8.16, 'imw-omniglue': 21.89}
+SPEED_LIMITS_S = {'fast': 0.5, 'medium': 1.0}           # fast <= 0.5 s per window < medium < 1 s <= slow
+LOG_DIR = os.path.join(HERE, 'log')                     # the uploaded logs (TRUTH_RANKING_<job>.csv)
+_SECONDS_CACHE: Dict[str, Tuple] = {}
+
+
+def _base_detector(name: str) -> str:
+    """A detector's family name (disk for disk_epipolar, keynet for keynet-fm1 ...)."""
+    d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(name))
+    return re.sub(r'^(disk|dog|dedode)_.*$', r'\1', d)
+
+
+def detector_seconds(log_dir: str = '', min_jobs: int = 3) -> Tuple[Dict[str, float], str]:
+    """(median seconds per window of each detector, where from): from the
+    uploaded logs (every TRUTH_RANKING_<job>.csv in log_dir, default LOG_DIR:
+    each detector's median per job, then the median over the jobs; at least
+    min_jobs jobs), else DETECTOR_SECONDS. Re-read when a file is added or
+    changed."""
+    import glob
+    d = log_dir or LOG_DIR
+    files = sorted(glob.glob(os.path.join(d, 'TRUTH_RANKING_*.csv')))
+    stamp = tuple((f, os.path.getmtime(f)) for f in files)
+    hit = _SECONDS_CACHE.get(d)
+    if hit and hit[0] == stamp:
+        return hit[1], hit[2]
+    per: Dict[str, List[float]] = {}
+    jobs = 0
+    try:
+        import pandas as pd
+        for f in files:
+            try:
+                t = pd.read_csv(f, usecols=['detector', 'sec_per_window'])
+            except (OSError, ValueError):
+                continue
+            t = t.dropna()
+            if not len(t):
+                continue
+            jobs += 1
+            for det, v in t.assign(detector=t['detector'].map(_base_detector)).groupby('detector')['sec_per_window']:
+                per.setdefault(det, []).append(float(v.median()))
+    except ImportError:
+        per = {}
+    import statistics
+    out = {k: round(statistics.median(v), 3) for k, v in per.items() if len(v) >= min_jobs}
+    if out:
+        res = (out, f'median seconds per window over {jobs} uploaded job(s) in {d}')
+    else:
+        res = (dict(DETECTOR_SECONDS), 'the built-in table (no uploaded logs found)')
+    _SECONDS_CACHE[d] = (stamp, res[0], res[1])
+    return res
+
+
+def speed_group(det: str, seconds: Optional[Dict[str, float]] = None) -> str:
+    """fast / medium / slow by the measured seconds per window (slow when not measured)."""
+    t = (seconds if seconds is not None else detector_seconds()[0]).get(det)
+    if t is None:
+        return 'slow'
+    return 'fast' if t <= SPEED_LIMITS_S['fast'] else 'medium' if t < SPEED_LIMITS_S['medium'] else 'slow'
+
+
+def ranked_well(top: int = 20) -> List[str]:
+    """Detectors in the top `top` of any sensor's ranked list (SENSORS)."""
+    out: List[str] = []
+    for s in SENSORS.values():
+        out += [d for d in (s.get('detectors') or [])[:top] if d not in out]
+    return out
+
+
 # The window per sensor, and the larger one once the largest truth error passes a level:
 # sensor: (window, larger window, switch above this error in km)
 SENSOR_WINDOWS = {'MV': (1024, 2048, 20.0), 'HS': (512, 1024, 40.0), 'HV': (512, 1024, 80.0),

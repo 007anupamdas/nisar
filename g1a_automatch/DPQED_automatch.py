@@ -70,23 +70,38 @@ def kill_tree(proc) -> None:
 
 # Detector groups by minutes per pass (jobs 1068 / 1069, MV) and how they
 # ranked against the ground truth (jobs 1064-1069): the GUI ticks a group at once.
-DETECTOR_GROUPS = {
-    'fast': ['loftr', 'imw-liftfeat-nn', 'imw-xoftr', 'imw-xfeat-lg', 'imw-aliked-lg', 'imw-lanet-nn',
-             'imw-sfd2-nn', 'imw-darkfeat-nn', 'imw-minima-loftr', 'imw-ripe-nn', 'imw-topicfm', 'imw-eloftr',
-             'imw-aspanformer', 'imw-sp-lg', 'imw-sp-sg', 'imw-sp-nn', 'imw-alike-nn', 'imw-xfeat-dense',
-             'imw-r2d2-nn'],
-    'medium': ['imw-dkm', 'imw-minima-roma', 'imw-rdd-nn', 'imw-roma', 'imw-gim-roma', 'imw-dad-roma',
-               'imw-rord-nn', 'imw-gim-dkm', 'imw-rdd-dense'],
-    'slow': ['imw-d2net-nn', 'disk', 'dog', 'sift', 'gftt', 'hessian', 'dedode', 'keynet', 'imw-omniglue'],
-    'good': ['loftr', 'imw-minima-loftr', 'imw-aliked-lg', 'imw-sfd2-nn', 'imw-darkfeat-nn', 'imw-xfeat-lg',
-             'imw-lanet-nn', 'imw-topicfm', 'imw-eloftr', 'imw-aspanformer', 'imw-dkm', 'imw-minima-roma',
-             'imw-roma', 'imw-rdd-nn', 'imw-gim-roma', 'disk', 'dog', 'keynet', 'imw-omniglue'],
-}
-# the GPU server: every detector that is fast or medium and ranked well (no slow one, none not worth it)
-DETECTOR_GROUPS['server'] = [d for d in DETECTOR_GROUPS['good'] if d not in DETECTOR_GROUPS['slow']]
+SPEED_SOURCE = ''
+
+
+def _speed_groups(log_dir: str = ''):
+    """Fast / medium / slow by the seconds per window measured in the uploaded
+    logs (automatch_presets.detector_seconds: fast up to 0.5 s, medium under
+    1 s, slow 1 s or more); 'good': in the top 20 of any sensor's ranked list;
+    'server': good and not slow."""
+    global SPEED_SOURCE
+    import automatch_presets as _P
+    secs, SPEED_SOURCE = _P.detector_seconds(log_dir)
+    g = {'fast': [], 'medium': [], 'slow': []}
+    for d in sorted(secs, key=secs.get):
+        g[_P.speed_group(d, secs)].append(d)
+    g['good'] = _P.ranked_well(20)
+    g['server'] = [d for d in g['good'] if d not in g['slow']]
+    g['_seconds'] = secs
+    return g
+
+
+DETECTOR_GROUPS = _speed_groups()
+
+
+def refresh_speed_groups(log_dir: str = '') -> str:
+    """Re-read the groups from the logs (new uploads); returns where they came from."""
+    DETECTOR_GROUPS.update(_speed_groups(log_dir))
+    return SPEED_SOURCE
 def detector_set(speeds, good_only: bool) -> List[str]:
     """The detectors of the chosen speed groups ('fast', 'medium', 'slow', any
-    combination), only those that ranked well when good_only."""
+    combination), only those that ranked well when good_only; the groups
+    re-read from the uploaded logs first (refresh_speed_groups)."""
+    refresh_speed_groups()
     out = []
     for sp in ('fast', 'medium', 'slow'):
         if sp in speeds:
@@ -95,12 +110,13 @@ def detector_set(speeds, good_only: bool) -> List[str]:
 
 
 DETECTOR_GROUP_HELP = {
-    'server': 'For the server: the fast and medium detectors that ranked well (no slow one, none not worth its time)',
-    'fast': 'Under 4 min per pass (MV, jobs 1068 / 1069)', 'medium': '4-10 min per pass',
-    'slow': 'Over 10 min per pass', 'all': 'Every offered detector', 'none': 'Untick all',
-    'good': 'In the top 10 against the ground truth at least once (jobs 1064-1069), whatever their time; '
-            'leaves out sift, gftt, hessian, dedode, the SuperPoint family, alike, xfeat-dense, r2d2, dad-roma, '
-            'rord, gim-dkm, rdd-dense, d2net, liftfeat, xoftr, ripe',
+    'server': 'For the server: the fast and medium detectors that ranked well (no slow one)',
+    'fast': 'Up to 0.5 s per window: the median over the uploaded logs (g1a_automatch/log, TRUTH_RANKING_<job>.csv), '
+            're-read when new ones are there',
+    'medium': '0.5-1 s per window', 'slow': '1 s or more per window (RoMa family, ASpanFormer, OmniGlue, ...)',
+    'all': 'Every offered detector', 'none': 'Untick all',
+    'good': 'In the top 20 of any sensor\'s ranked list (the presets: accuracy against the truth, under 1 s per '
+            'window for that sensor)',
 }
 
 
@@ -742,7 +758,8 @@ class PackDialog(QtWidgets.QDialog):
                 'pack/cache': '', 'pack/code': '/maintenance/ICIGDev/GPUPOC/exe/anup/nisar/g1a_automatch/automatch_gpuaas.py',
                 'pack/gpu_mb': 40000,
                 'pack/all_det': False, 'pack/all_match': False, 'pack/server_set': True, 'pack/good_only': True,
-                'pack/speed_fast': True, 'pack/speed_medium': True, 'pack/speed_slow': False, 'pack/truth_folder': ''}
+                'pack/speed_fast': True, 'pack/speed_medium': True, 'pack/speed_slow': False, 'pack/truth_folder': '',
+                'pack/use_window': True}
 
     def __init__(self, settings, job, parent=None):
         super().__init__(parent)
@@ -821,8 +838,20 @@ class PackDialog(QtWidgets.QDialog):
         self.server_set.setToolTip('The detectors of the ticked speed groups (any combination), only those that '
                                    'ranked well when ticked; instead of the main window\'s selection')
         self.server_set.setChecked(str(get('pack/server_set')).lower() == 'true')
-        self.server_set.toggled.connect(lambda on: on and self.all_det.setChecked(False))
-        self.all_det.toggled.connect(lambda on: on and self.server_set.setChecked(False))
+        n_win = len(job.get('detectors') or [])
+        self.use_window = QtWidgets.QCheckBox(f'as ticked in the main window ({n_win})')
+        self.use_window.setToolTip('The detectors ticked in the main window (Select: Fast / Medium / Slow, '
+                                   'Tick these), with their matchers and settings')
+        self.use_window.setChecked(str(get('pack/use_window')).lower() == 'true' and n_win > 0)
+        if self.use_window.isChecked():
+            self.server_set.setChecked(False)
+            self.all_det.setChecked(False)
+        self.server_set.toggled.connect(lambda on: on and (self.all_det.setChecked(False),
+                                                           self.use_window.setChecked(False)))
+        self.all_det.toggled.connect(lambda on: on and (self.server_set.setChecked(False),
+                                                        self.use_window.setChecked(False)))
+        self.use_window.toggled.connect(lambda on: on and (self.server_set.setChecked(False),
+                                                           self.all_det.setChecked(False)))
         self.pack_speeds = {}
         hs = QtWidgets.QHBoxLayout()
         hs.addWidget(self.server_set)
@@ -835,7 +864,8 @@ class PackDialog(QtWidgets.QDialog):
         self.pack_good.setChecked(str(get('pack/good_only')).lower() == 'true')
         hs.addWidget(self.pack_good)
         hs.addStretch(1)
-        f.addRow('Detectors', self.all_det)
+        f.addRow('Detectors', self.use_window)
+        f.addRow('', self.all_det)
         f.addRow('', hs)
         f.addRow('Matchers', self.all_match)
         self.truth_folder = PathRow('dir')
@@ -882,6 +912,7 @@ class PackDialog(QtWidgets.QDialog):
         sets = [a[i + 1] for i, x in enumerate(a) if x == '--set' and i + 1 < len(a)]
         self.all_det.setChecked('detectors=all' in sets)
         self.server_set.setChecked(any(x.startswith('detectors=[') for x in sets))
+        self.use_window.setChecked(not any(x.startswith('detectors=') for x in sets))
         self.all_match.setChecked('matchers=all' in sets)
         self.dry.setChecked('--dry-run' in a)
 
@@ -961,6 +992,7 @@ class PackDialog(QtWidgets.QDialog):
                          ('pack/truth_folder', self.truth_folder.text().strip()),
                          ('pack/all_det', self.all_det.isChecked()), ('pack/all_match', self.all_match.isChecked()),
                          ('pack/server_set', self.server_set.isChecked()), ('pack/good_only', self.pack_good.isChecked()),
+                         ('pack/use_window', self.use_window.isChecked()),
                          ('pack/speed_fast', self.pack_speeds['fast'].isChecked()),
                          ('pack/speed_medium', self.pack_speeds['medium'].isChecked()),
                          ('pack/speed_slow', self.pack_speeds['slow'].isChecked())):
@@ -2887,7 +2919,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         grp = QtWidgets.QHBoxLayout()
         grp.addWidget(QtWidgets.QLabel('Select:'))
         self.speed_boxes = {}
-        for label, key in (('Fast (< 4 min)', 'fast'), ('Medium (4-10 min)', 'medium'), ('Slow (> 10 min)', 'slow')):
+        for label, key in (('Fast (≤ 0.5 s/window)', 'fast'), ('Medium (0.5-1 s)', 'medium'), ('Slow (≥ 1 s)', 'slow')):
             cb = QtWidgets.QCheckBox(label)
             cb.setToolTip(DETECTOR_GROUP_HELP.get(key, ''))
             cb.setChecked(key != 'slow')
@@ -3416,11 +3448,12 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
     # ── channels ─────────────────────────────────────────────────────────────
     # ── detectors ────────────────────────────────────────────────────────────
     def select_detector_speeds(self, speeds, good_only: bool) -> None:
-        """Tick the detectors of any combination of speed groups (detector_set)."""
+        """Tick the detectors of any combination of speed groups (detector_set),
+        the groups re-read from the uploaded logs first."""
         DETECTOR_GROUPS['_chosen'] = detector_set(speeds, good_only)
         self.select_detector_group('_chosen')
         self.lbl_status.setText(f"{len(DETECTOR_GROUPS['_chosen'])} detector(s) of {' + '.join(speeds) or 'no group'}"
-                                + (' that ranked well' if good_only else '') + ' ticked (where offered)')
+                                + (' that ranked well' if good_only else '') + f' ticked (where offered); speeds: {SPEED_SOURCE}')
 
     def select_detector_group(self, key: str) -> None:
         """Tick a group of detectors (DETECTOR_GROUPS) in the table; the others
