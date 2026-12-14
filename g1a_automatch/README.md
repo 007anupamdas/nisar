@@ -210,8 +210,8 @@ range, the band). Command line: `python automatch_job.py truthcheck <run |
 folder of runs> --truth pts.csv`.
 
 **Keypoint test.** Do fewer keypoints lose accuracy? Tick *keypoint test*
-in the run window (or put `auto, 5243` in *Keypoints* in the full window, for
-1024 px windows): each detector runs at the usual density and at 5000 per
+beside *Keypoints per window* in the full window (here or packed for the
+server): each detector runs at the usual density and at 5000 per
 megapixel in the same job (`win1024_nfauto`, `win1024_nf5243`). With a truth
 file, `KEYPOINT_TEST.png` shows per detector the truth RMSE, the truth points
 reached and the seconds per window at both, and the median change. The usual
@@ -1916,7 +1916,14 @@ Each preset method runs once, with the setup it was ranked with
   run used, not imcui's own 0.015. ALIKE adds sub-pixel or multiscale and RoRD
   multiscale where those measured better.
 - **SMNN:** one ratio, 0.9.
-- **RANSAC:** both MAGSAC and LMedS still run.
+- **RANSAC:** LMedS only (best in 58 of 92 truth jobs; MAGSAC gave 1.05x the error). New jobs in the full
+  window default to LMedS too.
+
+**Keypoint test** (full window, beside *Keypoints per window*): each detector
+runs twice in the same job, at the usual density and at 5000 keypoints per
+megapixel, on one window size (auto: the sensor's). With a truth file,
+`KEYPOINT_TEST.png` compares them. It is no longer in automatch_run; tests
+belong in the full window, and the presets carry what they validated.
 
 **Threshold test** (full window, Detectors: *threshold test*): each ticked
 imcui keypoint method runs at keypoint thresholds 0.015, 0.05, 0.1, 0.2 and

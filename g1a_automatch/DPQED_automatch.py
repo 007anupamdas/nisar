@@ -2992,7 +2992,16 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         hw.addWidget(self.windows, 1)
         f.addRow('Window sizes (px)', hw)
         self.nfeat = QtWidgets.QLineEdit()
-        f.addRow('Keypoints per window (list, "auto")', self.nfeat)
+        self.kp_test = QtWidgets.QCheckBox('keypoint test (also 5000 / MP)')
+        self.kp_test.setToolTip('A test run (here or packed for the server): each detector twice in the same job, '
+                                'at the usual keypoint density and at 5000 per megapixel, on one window size (the '
+                                'first; auto: the sensor\'s), each its own sweep folder (win<W>_nfauto, '
+                                'win<W>_nf<N>). With a truth file, KEYPOINT_TEST.png in the output folder compares '
+                                'their truth error and time per window. Overrides the keypoints given here')
+        hk = QtWidgets.QHBoxLayout()
+        hk.addWidget(self.nfeat, 1)
+        hk.addWidget(self.kp_test)
+        f.addRow('Keypoints per window (list, "auto")', hk)
         self.kp_density = QtWidgets.QSpinBox()
         self.kp_density.setRange(100, 200000)
         f.addRow('Keypoint density for auto (/Mpx)', self.kp_density)
@@ -3294,6 +3303,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
                                        ('auto', 'none', '')]) or ('' if auto else '1024'))
         self.windows.setEnabled(not auto)
         self.nfeat.setText(fmt_list(j['num_features']))
+        self.kp_test.setChecked(float(j.get('keypoint_test_per_mp') or 0) > 0)
         self.kp_density.setValue(int(j['keypoint_density']))
         self.max_feat.setValue(int(j.get('max_num_features') or 32000))
         self.gpu_win.setValue(int(j.get('gpu_window_px') or 0))
@@ -3410,6 +3420,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             'window_sizes': ['auto'] if self.win_auto.isChecked() else parse_int_list(self.windows.text(),
                                                                                       'window sizes'),
             'num_features': parse_int_list(self.nfeat.text(), 'keypoints', allow_auto=True) or [None],
+            'keypoint_test_per_mp': 5000 if self.kp_test.isChecked() else 0,
             'keypoint_density': self.kp_density.value(),
             'max_num_features': self.max_feat.value(),
             'gpu_window_px': self.gpu_win.value(),

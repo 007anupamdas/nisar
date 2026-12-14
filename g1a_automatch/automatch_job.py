@@ -890,6 +890,7 @@ DEFAULT_JOB: Dict = {
     # competes for RIVAL_BEST. 'lgm.*' / 'ada.*' matcher parameters: every
     # combination is an extra matching pass. `detectors` lists what is settable.
     'detector_params': {},
+    'keypoint_test_per_mp': 0,        # > 0: a keypoint test (one window; the usual density and this many per MP)
     'lightglue_weights': {},     # fine-tuned LightGlue (gcp_train export), by name: {"g1a_mv": {"feature": "disk",
                                  # "weights": ".../g1a_mv_lightglue.pth", "modality": ["nir", "visible"]}}; a pass
                                  # uses it with detector_params {"disk": {"lgm.weights": ["official", "g1a_mv"]}}
@@ -922,7 +923,7 @@ DEFAULT_JOB: Dict = {
     'coarse_detectors': [],      # that panel; [] = up to 3 of the job's detectors (TopicFM, MINIMA-RoMa, LoFTR, ...)
 
     # RANSAC (thresholds in pixels of the working resolution unless *_m given)
-    'ransac_methods': ['magsac'],
+    'ransac_methods': ['lmeds'],      # LMedS: best in 58 of 92 truth jobs (MAGSAC: x1.05 the error)
     'ransac_thresholds_px': [1.0, 2.0],
     'ransac_thresholds_m': [],
     'ransac_confidences': [0.99],
@@ -1339,6 +1340,24 @@ def auto_resolution(job: Dict) -> Tuple[Dict, str]:
     return dict(job, target_resolution=res), f'working resolution {res:g} m ({why})'
 
 
+def auto_keypoint_test(job: Dict) -> Tuple[Dict, str]:
+    """(job, note): a keypoint test (keypoint_test_per_mp > 0, the full
+    window's 'keypoint test'): one window size (the first, after 'auto' is
+    resolved) at the usual keypoint density and at keypoint_test_per_mp
+    keypoints per megapixel, each its own sweep point (win<W>_nfauto,
+    win<W>_nf<N>); KEYPOINT_TEST.png compares them with a truth file."""
+    kpm = float(job.get('keypoint_test_per_mp') or 0)
+    if kpm <= 0:
+        return job, ''
+    ws = [w for w in (job.get('window_sizes') or []) if str(w).strip().isdigit() or isinstance(w, int)]
+    if not ws:
+        return job, ''
+    w = int(ws[0])
+    n = int(round(kpm * w * w / 1e6))
+    return (dict(job, window_sizes=[w], num_features=[None, n]),
+            f'keypoint test: {w} px windows at the usual density and at {kpm:g} per megapixel ({n} per window)')
+
+
 def auto_windows(job: Dict) -> Tuple[Dict, str]:
     """(the job with 'auto' window sizes resolved, a note): the sensor's window from
     the input's name (MV / C3 1024, HS / HV / ML 512), its larger one when the
@@ -1403,6 +1422,10 @@ def preflight(job: Dict, check_weights: bool = True) -> Dict:
     job, note = auto_resolution(job)
     if note:
         info['working_resolution_m'] = job['target_resolution']
+        warnings.append(note)
+    job, note = auto_keypoint_test(job)
+    if note:
+        info['num_features'] = job['num_features']
         warnings.append(note)
 
     if not job['input_path'] or not os.path.exists(job['input_path']):
@@ -1747,6 +1770,7 @@ _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_
                         'save_match_images', 'weights_cache_dir', 'truth_csv', 'truth_radius_m',
                         'cross_top_n', 'cross_min_agree', 'cross_cell_km', 'cross_keep_per_cell',
                         'cross_max_points', 'final_points', 'interior_filter', 'interior_edge_px', 'cross_cell_px',
+                        'keypoint_test_per_mp',  # what it changes (window sizes, keypoint counts) is in the key
                         'interior_skip_share',  # earlier results (with those windows) stay valid: their matches there
                                                 # are left out when read
                         'temp_per_product'}     # where the cache is, not what is in it
@@ -2216,6 +2240,9 @@ def run_job(job: Dict) -> Dict:
     if note:
         print(f'[Job] {note}', flush=True)
     job, note = auto_resolution(job)
+    if note:
+        print(f'[Job] {note}', flush=True)
+    job, note = auto_keypoint_test(job)
     if note:
         print(f'[Job] {note}', flush=True)
     pf = preflight(job, check_weights=False)   # warmup stops a detector whose weights are missing

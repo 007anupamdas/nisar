@@ -1705,8 +1705,8 @@ def test_presets(tmp):
            J._unit_base_key(dict(t5, num_features=[None, 5243]), 512, None) == J._unit_base_key(t5, 512, None),
            J._unit_base_key(t5, 512, 5243) == J._unit_base_key(t5, 512, None)),
           (True, False, False, True, True, ['ada'], True, False))
-    jk, nk = P.job_for('MV', '/d/G1A_MV_x.tif', '/ref', '/out', '', ['band3'], 20.0, presets=pre, mode='fast',
-                       keypoint_test=5000)
+    jk0, _ = P.job_for('MV', '/d/G1A_MV_x.tif', '/ref', '/out', '', ['band3'], 20.0, presets=pre, mode='fast')
+    jk, nk = J.auto_keypoint_test(J.auto_windows(dict(jk0, keypoint_test_per_mp=5000, window_sizes=['auto']))[0])
     import automatch_truthcheck as _TC
     kd = os.path.join(tmp, 'kp_test')
     os.makedirs(kd, exist_ok=True)
@@ -1718,10 +1718,12 @@ def test_presets(tmp):
                                                        ('win1024_nf5243', 'sift', 180, 0.2)])]).to_csv(
         os.path.join(kd, 'TRUTH_RANKING.csv'), index=False)
     png = _TC.keypoint_plot(kd)
-    check('keypoint test: one window at the usual density and 5000 per megapixel, each its own sweep point; the '
-          'two compared per detector (KEYPOINT_TEST.png)',
-          (jk['window_sizes'], jk['num_features'], 'keypoint test' in nk, os.path.basename(png)),
-          ([1024], [None, 5243], True, 'KEYPOINT_TEST.png'))
+    check('keypoint test (the full window\'s, keypoint_test_per_mp): one window (auto: the sensor\'s) at the usual '
+          'density and 5000 per megapixel, each its own sweep point; the two compared per detector '
+          '(KEYPOINT_TEST.png); presets: LMedS only',
+          (jk['window_sizes'], jk['num_features'], 'keypoint test' in nk, os.path.basename(png),
+           J.auto_keypoint_test(jk0)[1], jk0['ransac_methods']),
+          ([1024], [None, 5243], True, 'KEYPOINT_TEST.png', '', ['lmeds']))
     pf = os.path.join(tmp, 'old_presets.json')
     with open(pf, 'w') as _f:
         json.dump({'MV': {'detectors': ['imw-minima-loftr', 'imw-minima-roma', 'disk'], 'fast_detectors': ['x'],
@@ -2671,6 +2673,14 @@ def test_gui_dialog():
                any('api.detect_threshold' in (v or {}) for v in w.detector_params.values())),
               (True, [], bool(kp), False))
         w.kt_test.setChecked(False)
+        w.set_job(keep_sel)
+        w.kp_test.setChecked(True)
+        kpj = w.get_job()
+        w.kp_test.setChecked(False)
+        w.set_job(kpj)
+        check('gui: the keypoint test is in the full window (5000 per MP, one window, resolved when run or packed); '
+              'a saved test job ticks it again', (kpj['keypoint_test_per_mp'], w.kp_test.isChecked()), (5000, True))
+        w.kp_test.setChecked(False)
         w.set_job(keep_sel)
         w.win_auto.setChecked(True)
         check('gui: window sizes auto by default; ticked -> the job says auto',
