@@ -25,7 +25,7 @@ PRESETS_FILE = os.path.join(HERE, 'automatch_presets.json')
 
 # What the presets rest on, shown in the run window. They are provisional:
 # updated here as the logs and rankings of finished jobs come in.
-BASIS = ('as of 2026-12-14: MV 44 truth jobs (up to 1149), HS 22, HV 16, ML 7; only methods under 1 s per '
+BASIS = ('as of 2026-12-16: MV 46 truth jobs (up to 1695), HS 23, HV 18, ML 8; only methods under 1 s per '
          'window; C3 uses the MV list')
 
 # For every sensor
@@ -126,45 +126,45 @@ def auto_next(share: Optional[float]) -> Tuple[Optional[str], str]:
 
 
 SENSORS: Dict[str, Dict] = {
-    'MV': {'detectors': ['imw-xoftr', 'imw-sfd2-nn', 'imw-topicfm', 'disk', 'imw-eloftr', 'imw-dkm', 'imw-minima-loftr',
-                   'imw-liftfeat-nn', 'imw-aliked-lg', 'imw-darkfeat-nn', 'dog', 'imw-xfeat-lg', 'keynet', 'sift',
-                   'loftr', 'imw-xfeat-dense', 'hessian', 'gftt', 'imw-sp-lg', 'imw-lanet-nn', 'dedode',
-                   'imw-ripe-nn', 'loftr-windoornew', 'imw-sp-nn', 'imw-alike-nn', 'loftr-windoor'],
+    'MV': {'detectors': ['imw-topicfm', 'imw-xoftr', 'imw-sfd2-nn', 'disk', 'imw-eloftr', 'imw-dkm', 'imw-minima-loftr',
+                   'imw-liftfeat-nn', 'imw-darkfeat-nn', 'dog', 'imw-aliked-lg', 'imw-xfeat-lg', 'keynet', 'sift',
+                   'loftr', 'imw-xfeat-dense', 'imw-sp-lg', 'hessian', 'gftt', 'imw-lanet-nn', 'dedode',
+                   'loftr-windoornew', 'imw-ripe-nn', 'imw-sp-nn', 'imw-alike-nn', 'loftr-windoor'],
            'window_sizes': [1024], 'band_hint': 'band3 (650 nm)',
            'cloud_method_MV': 'omnicloudmask', 'cloud_bands': ['band5', 'band4', 'band6'],
            'note': 'MX-VNIR: 1024 px windows (better than 2048 in every MV job); clouds by OmniCloudMask on bands '
                    '5, 4, 6. From jobs 1066-1069: disk, MINIMA-RoMa / -LoFTR and loftr were in the top 10 most '
                    'often; the fast list is the ones at 1-3 min per pass among the top 20.'},
-    'HV': {'detectors': ['imw-minima-roma', 'disk', 'dog', 'imw-rdd-nn', 'imw-ripe-nn', 'imw-darkfeat-nn',
-                   'imw-minima-loftr', 'imw-topicfm', 'dedode', 'imw-aspanformer', 'keynet', 'imw-sfd2-nn',
-                   'imw-eloftr', 'imw-xoftr', 'hessian', 'gftt', 'sift', 'imw-lanet-nn', 'imw-roma', 'imw-d2net-nn',
-                   'imw-aliked-lg', 'imw-xfeat-lg', 'imw-rord-nn', 'imw-r2d2-nn', 'loftr', 'imw-liftfeat-nn',
-                   'imw-alike-nn', 'imw-xfeat-dense', 'loftr-windoor', 'loftr-windoornew'],
+    'HV': {'detectors': ['imw-minima-roma', 'disk', 'dog', 'imw-dkm', 'imw-gim-roma', 'imw-minima-loftr', 'imw-ripe-nn',
+                   'imw-rdd-nn', 'imw-topicfm', 'imw-darkfeat-nn', 'imw-aspanformer', 'imw-xoftr', 'imw-eloftr',
+                   'keynet', 'dedode', 'gftt', 'imw-roma', 'hessian', 'imw-lanet-nn', 'imw-sfd2-nn', 'sift',
+                   'imw-xfeat-lg', 'imw-d2net-nn', 'imw-aliked-lg', 'imw-rord-nn', 'imw-r2d2-nn', 'imw-liftfeat-nn',
+                   'loftr', 'imw-alike-nn', 'imw-xfeat-dense'],
            'window_sizes': [512], 'band_hint': 'the band you benchmarked (e.g. band30)',
            'note': 'HyS-VNIR: 512 px windows; clouds by the VNIR tests.'},
-    'HS': {'detectors': ['imw-minima-roma', 'imw-gim-roma', 'disk', 'imw-topicfm', 'imw-minima-loftr', 'imw-xoftr',
-                   'dedode', 'imw-d2net-nn', 'dog', 'imw-aspanformer', 'imw-ripe-nn', 'imw-roma', 'imw-darkfeat-nn',
-                   'imw-eloftr', 'imw-sfd2-nn', 'imw-liftfeat-nn', 'sift', 'imw-rord-nn', 'imw-lanet-nn',
-                   'imw-rdd-nn', 'loftr', 'keynet', 'imw-aliked-lg', 'imw-dkm', 'imw-xfeat-lg', 'hessian', 'gftt',
+    'HS': {'detectors': ['imw-minima-roma', 'imw-gim-roma', 'imw-topicfm', 'imw-minima-loftr', 'disk', 'imw-xoftr',
+                   'dedode', 'dog', 'imw-aspanformer', 'imw-d2net-nn', 'imw-ripe-nn', 'imw-roma', 'imw-eloftr',
+                   'imw-darkfeat-nn', 'imw-sfd2-nn', 'imw-liftfeat-nn', 'sift', 'imw-rdd-nn', 'imw-xfeat-lg',
+                   'imw-rord-nn', 'loftr', 'keynet', 'imw-aliked-lg', 'imw-dkm', 'imw-lanet-nn', 'hessian', 'gftt',
                    'imw-xfeat-dense', 'imw-r2d2-nn', 'imw-alike-nn'],
            'window_sizes': [512], 'band_hint': 'near 1250, 1650 or 2200 nm (e.g. band28), not 1380 / 1900 nm',
            'note': 'HyS-SWIR: 512 px windows; clouds by the SWIR tests. RoMa / MINIMA-RoMa reached 16 of 16 truth '
                    'points.'},
-    'C3': {'detectors': ['imw-xoftr', 'imw-sfd2-nn', 'imw-topicfm', 'disk', 'imw-eloftr', 'imw-dkm', 'imw-minima-loftr',
-                   'imw-liftfeat-nn', 'imw-aliked-lg', 'imw-darkfeat-nn', 'dog', 'imw-xfeat-lg', 'keynet', 'sift',
-                   'loftr', 'imw-xfeat-dense', 'hessian', 'gftt', 'imw-sp-lg', 'imw-lanet-nn', 'dedode',
-                   'imw-ripe-nn', 'loftr-windoornew', 'imw-sp-nn', 'imw-alike-nn', 'loftr-windoor'],
+    'C3': {'detectors': ['imw-topicfm', 'imw-xoftr', 'imw-sfd2-nn', 'disk', 'imw-eloftr', 'imw-dkm', 'imw-minima-loftr',
+                   'imw-liftfeat-nn', 'imw-darkfeat-nn', 'dog', 'imw-aliked-lg', 'imw-xfeat-lg', 'keynet', 'sift',
+                   'loftr', 'imw-xfeat-dense', 'imw-sp-lg', 'hessian', 'gftt', 'imw-lanet-nn', 'dedode',
+                   'loftr-windoornew', 'imw-ripe-nn', 'imw-sp-nn', 'imw-alike-nn', 'loftr-windoor'],
            'window_sizes': [1024], 'band_hint': 'the MX band you benchmarked (PAN: band1)',
            'cloud_method_MV': 'omnicloudmask',
            'note': 'Cartosat-3 (MX / PAN): no benchmark yet; the detectors that did best on G1A MV as a start. '
                    'References: C1 over India, L8 elsewhere (the run window chooses by the scene centre).'},
-    'ML': {'detectors': ['dog', 'imw-minima-roma', 'imw-xoftr', 'imw-gim-roma', 'imw-darkfeat-nn', 'imw-sfd2-nn',
-                   'imw-rdd-nn', 'imw-roma', 'disk', 'imw-dkm', 'imw-topicfm', 'imw-ripe-nn', 'keynet', 'imw-eloftr',
-                   'gftt', 'hessian', 'sift', 'imw-alike-nn', 'imw-aspanformer', 'imw-minima-loftr',
-                   'imw-liftfeat-nn', 'dedode', 'imw-aliked-lg', 'imw-xfeat-lg', 'imw-rord-nn', 'imw-lanet-nn',
-                   'loftr-windoornew', 'imw-xfeat-dense', 'loftr', 'loftr-windoor'],
+    'ML': {'detectors': ['dog', 'imw-minima-roma', 'imw-sfd2-nn', 'disk', 'imw-gim-roma', 'imw-rdd-nn', 'imw-darkfeat-nn',
+                   'imw-xoftr', 'imw-topicfm', 'imw-ripe-nn', 'imw-roma', 'imw-dkm', 'imw-d2net-nn', 'imw-eloftr',
+                   'dedode', 'sift', 'imw-minima-loftr', 'gftt', 'imw-alike-nn', 'hessian', 'keynet',
+                   'imw-liftfeat-nn', 'imw-aliked-lg', 'imw-aspanformer', 'imw-rord-nn', 'imw-xfeat-lg',
+                   'imw-lanet-nn', 'loftr-windoornew', 'imw-xfeat-dense', 'imw-gim-dkm'],
            'window_sizes': [512], 'band_hint': 'not band1 (7.35 um) or band6 (13.25 um)',
-           'note': 'MX-LWIR: ranked on its own 7 truth jobs (1124-1148 and earlier); gradient window preparation '
+           'note': 'MX-LWIR: ranked on its own 8 truth jobs (up to 1690); gradient window preparation '
                    '(thermal against optical); clouds by the infrared tests.'},
 }
 
@@ -181,6 +181,11 @@ IMCUI_KEYPOINT = ('imw-sp-lg', 'imw-sp-nn', 'imw-sp-sg', 'imw-aliked-lg', 'imw-a
                   'imw-darkfeat-nn', 'imw-lanet-nn')
 IMCUI_KT = 0.2
 KT_TEST_VALUES = [0.015, 0.05, 0.1, 0.2, 0.3]      # the full window's threshold test: imcui's own, ..., the one in use
+# The methods the keypoint threshold changes (jobs 1694 / 1695: SuperPoint, LANet,
+# LiftFeat, RDD moved; ALIKE, ALIKED, D2Net, DarkFeat, RIPE, RoRD, SFD2 gave the same
+# points at every value); R2D2 not yet tested. The threshold test runs only these.
+KT_TEST_METHODS = ('imw-sp-lg', 'imw-sp-nn', 'imw-sp-sg', 'imw-lanet-nn', 'imw-liftfeat-nn', 'imw-rdd-nn',
+                   'imw-r2d2-nn')
 
 
 def _imcui(extra: Dict[str, Dict]) -> Dict[str, Dict]:
@@ -218,7 +223,7 @@ BEST_METHOD: Dict[str, Dict] = {
 
 # The ranking the built-in lists come from; a presets file written for an
 # earlier one keeps its own settings but not its detector lists.
-PRESETS_VERSION = '2026-12-14'
+PRESETS_VERSION = '2026-12-16'
 RANKED_KEYS = ('detectors',)
 GONE_KEYS = ('fast_detectors', 'slow_detectors')       # no longer used
 LOAD_NOTE = ''
@@ -500,16 +505,16 @@ SENSOR_RES_M = {'MV': 42.0, 'HS': 191.0, 'HV': 320.0, 'ML': 1180.0}
 
 
 # Median seconds per window of each detector, over every uploaded job with a
-# truth ranking up to 1149 (all sensors): the fallback when the uploaded logs
+# truth ranking up to 1695 (all sensors): the fallback when the uploaded logs
 # are not there (detector_seconds reads them).
 DETECTOR_SECONDS = {
-    'loftr-windoor': 0.13, 'loftr-windoornew': 0.15, 'sift': 0.34, 'dog': 0.35, 'imw-sp-nn': 0.35, 'gftt': 0.38,
-    'hessian': 0.39, 'disk': 0.40, 'imw-alike-nn': 0.41, 'imw-lanet-nn': 0.42, 'imw-xfeat-dense': 0.45,
-    'imw-darkfeat-nn': 0.47, 'imw-sfd2-nn': 0.51, 'imw-liftfeat-nn': 0.52, 'keynet': 0.56, 'imw-xoftr': 0.58,
-    'imw-eloftr': 0.58, 'loftr': 0.60, 'imw-sp-lg': 0.64, 'imw-xfeat-lg': 0.64, 'dedode': 0.64,
-    'imw-aliked-lg': 0.68, 'imw-minima-loftr': 0.68, 'imw-topicfm': 0.78, 'imw-ripe-nn': 0.87, 'imw-dkm': 0.91,
-    'imw-r2d2-nn': 0.96, 'imw-sp-sg': 0.97, 'imw-rdd-nn': 1.02, 'imw-roma': 1.03, 'imw-minima-roma': 1.04,
-    'imw-gim-roma': 1.06, 'imw-aspanformer': 1.20, 'imw-d2net-nn': 1.50, 'imw-rord-nn': 1.58, 'imw-gim-dkm': 1.73,
+    'loftr-windoor': 0.12, 'loftr-windoornew': 0.15, 'sift': 0.34, 'dog': 0.34, 'imw-sp-nn': 0.34, 'gftt': 0.36,
+    'disk': 0.37, 'hessian': 0.37, 'imw-lanet-nn': 0.39, 'imw-alike-nn': 0.39, 'imw-xfeat-dense': 0.43,
+    'imw-darkfeat-nn': 0.45, 'imw-liftfeat-nn': 0.50, 'imw-sfd2-nn': 0.50, 'keynet': 0.52, 'imw-xoftr': 0.57,
+    'imw-eloftr': 0.58, 'loftr': 0.60, 'dedode': 0.61, 'imw-xfeat-lg': 0.63, 'imw-sp-lg': 0.63,
+    'imw-aliked-lg': 0.66, 'imw-minima-loftr': 0.67, 'imw-topicfm': 0.77, 'imw-ripe-nn': 0.85, 'imw-r2d2-nn': 0.86,
+    'imw-dkm': 0.90, 'imw-sp-sg': 0.91, 'imw-rdd-nn': 1.02, 'imw-roma': 1.02, 'imw-minima-roma': 1.04,
+    'imw-gim-roma': 1.04, 'imw-aspanformer': 1.19, 'imw-d2net-nn': 1.43, 'imw-rord-nn': 1.55, 'imw-gim-dkm': 1.72,
     'imw-dad-roma': 1.83, 'imw-rdd-dense': 7.71, 'imw-omniglue': 21.43}
 SPEED_LIMITS_S = {'fast': 2.0, 'medium': 5.0}           # fast <= 2 s per window < medium <= 5 s < slow
 LOG_DIR = os.path.join(HERE, 'log')                     # the uploaded logs (TRUTH_RANKING_<job>.csv)

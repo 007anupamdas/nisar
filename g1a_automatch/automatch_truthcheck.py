@@ -233,6 +233,25 @@ def _kt_of(name: str) -> Tuple[str, float]:
     return name[:m.start()] + name[m.end():], v
 
 
+FLAT_SHARE = 0.02      # a method whose truth score moves less than this across the thresholds: no effect
+
+
+def best_thresholds(b):
+    """(best threshold per method, the methods the threshold does not change)
+    of a table method / kt / score: the lowest score; a method whose scores all
+    lie within FLAT_SHARE of its best is 'no effect' (its best is then the
+    value the presets use, IMCUI_KT), so a tie is not read as a preference."""
+    import automatch_presets as P
+    best = b.loc[b.groupby('method')['score'].idxmin()].set_index('method')['kt']
+    flat = []
+    for m, g in b.groupby('method'):
+        if g['score'].max() <= g['score'].min() * (1.0 + FLAT_SHARE):
+            flat.append(m)
+            if (g['kt'] == P.IMCUI_KT).any():
+                best[m] = P.IMCUI_KT
+    return best, flat
+
+
 def threshold_plot(run: str) -> str:
     """A threshold test (imcui keypoint methods at several keypoint thresholds,
     -kt<value> in their names): per method, its best configuration's truth
@@ -259,7 +278,7 @@ def threshold_plot(run: str) -> str:
         return ''
     b[['method', 'kt', 'truth_rmse_m', 'truth_reached', 'truth_total', 'sec_per_window', 'score']].to_csv(
         os.path.join(run, 'THRESHOLD_TEST.csv'), index=False)
-    best_kt = b.loc[b.groupby('method')['score'].idxmin()].set_index('method')['kt']
+    best_kt, flat = best_thresholds(b)
     order = b.groupby('method')['score'].min().sort_values().index.tolist()
     kts = sorted(b['kt'].unique())
     ramp = ['#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#0f4a96', '#0e3d7e']
@@ -274,7 +293,7 @@ def threshold_plot(run: str) -> str:
             g = g.sort_values('kt')
             ax.plot(g[c], [y[m]] * len(g), color='#d6d4cd', lw=1.6, zorder=1)
             for _, r in g.iterrows():
-                big = r['kt'] == best_kt[m]
+                big = r['kt'] == best_kt[m] and m not in flat
                 ax.scatter([r[c]], [y[m]], s=70 if big else 40, color=col[r['kt']], zorder=3,
                            edgecolors='#1f1f1d' if big else 'white', linewidths=1.2 if big else 0.8)
         if log:
@@ -284,21 +303,24 @@ def threshold_plot(run: str) -> str:
         for sp in ('top', 'right'):
             ax.spines[sp].set_visible(False)
     axes[0].set_yticks(range(len(order)))
-    axes[0].set_yticklabels([f'{m}  (best {best_kt[m]:g})' for m in order], fontsize=9)
+    axes[0].set_yticklabels([f'{m}  (' + ('no effect' if m in flat else f'best {best_kt[m]:g}') + ')' for m in order],
+                            fontsize=9)
     axes[0].invert_yaxis()
     from matplotlib.lines import Line2D
     axes[0].legend(handles=[Line2D([], [], marker='o', ls='', color=col[k], ms=7, label=f'threshold {k:g}')
                             for k in kts], loc='lower right', fontsize=8, frameon=False)
-    wins = best_kt.value_counts()
+    wins = best_kt[[m for m in best_kt.index if m not in flat]].value_counts()
     fig.suptitle('Threshold test: imcui keypoint methods at each keypoint threshold (ringed: the best per method) -- '
-                 + ', '.join(f'{k:g} best for {int(n)}' for k, n in wins.sort_index().items()),
+                 + ', '.join([f'{k:g} best for {int(n)}' for k, n in wins.sort_index().items()]
+                             + ([f'no effect for {len(flat)}'] if flat else [])),
                  x=0.01, ha='left', fontsize=12, fontweight='bold')
     fig.tight_layout()
     png = os.path.join(run, 'THRESHOLD_TEST.png')
     fig.savefig(png, dpi=150)
     plt.close(fig)
     print(f'[ThresholdTest] {len(order)} method(s); best threshold: '
-          + ', '.join(f'{m} {best_kt[m]:g}' for m in order) + f' -> {png}', flush=True)
+          + ', '.join(f'{m} ' + ('no effect' if m in flat else f'{best_kt[m]:g}') for m in order) + f' -> {png}',
+          flush=True)
     return png
 
 

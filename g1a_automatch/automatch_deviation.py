@@ -787,6 +787,83 @@ def plot_detector_time(table, png: str, log_dir: str = '', clip_s: float = 6.0, 
     return png
 
 
+def plot_threshold_tests(log_dir: str, png: str) -> str:
+    """Every threshold test among the uploaded logs (TRUTH_RANKING_<job>.csv
+    with imcui methods at two or more keypoint thresholds, -kt<value>):
+    per method and threshold, its best truth score in the job (truth RMSE x
+    (truth points / reached)^2) against the method's best there, the median
+    over the jobs. Methods the threshold never changes (within 2 %) say so."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import pandas as pd
+    import automatch_truthcheck as TC
+    rows = []
+    for f in sorted(glob.glob(os.path.join(log_dir, 'TRUTH_RANKING_*.csv'))):
+        job = os.path.basename(f)[len('TRUTH_RANKING_'):-4]
+        try:
+            t = pd.read_csv(f)
+        except Exception:
+            continue
+        if not {'detector', 'truth_rmse_m', 'truth_reached', 'truth_total'} <= set(t.columns):
+            continue
+        t = t[t['detector'].astype(str).str.startswith('imw-') & (t['truth_reached'] > 0)].copy()
+        if t.empty:
+            continue
+        t[['method', 'kt']] = pd.DataFrame([TC._kt_of(str(d)) for d in t['detector']], index=t.index)
+        tot = float(pd.read_csv(f)['truth_total'].max())
+        t['score'] = t['truth_rmse_m'] * (tot / t['truth_reached']) ** 2
+        b = t.groupby(['method', 'kt'])['score'].min().reset_index()
+        b = b[b.groupby('method')['kt'].transform('nunique') > 1]
+        if b.empty:
+            continue
+        b['ratio'] = b['score'] / b.groupby('method')['score'].transform('min')
+        b['flat'] = b.groupby('method')['ratio'].transform('max') <= 1.0 + TC.FLAT_SHARE
+        rows.append(b.assign(job=job))
+    if not rows:
+        return ''
+    a = pd.concat(rows)
+    m = a.groupby(['method', 'kt'])['ratio'].median().unstack()
+    n = a.groupby('method')['job'].nunique()
+    flat = a.groupby('method')['flat'].all()
+    order = sorted(m.index, key=lambda k: (bool(flat[k]), -float(np.nanmax(m.loc[k].to_numpy()))))
+    m = m.loc[order]
+    kts = list(m.columns)
+    fig, ax = plt.subplots(figsize=(2.2 + 1.25 * len(kts), 1.6 + 0.42 * len(order)))
+    ramp = matplotlib.colors.LinearSegmentedColormap.from_list('b', ['#eaf2fd', '#84b9f3', '#2370cd', '#0e3d7e'])
+    vals = np.log2(np.clip(m.to_numpy(float), 1.0, 8.0))
+    shown = np.where(flat.loc[order].to_numpy()[:, None], np.nan, vals)
+    ax.imshow(shown, cmap=ramp, vmin=0, vmax=3, aspect='auto')
+    for i, meth in enumerate(order):
+        row = m.loc[meth]
+        best = row.idxmin()
+        for j, k in enumerate(kts):
+            v = row[k]
+            if np.isnan(v):
+                continue
+            dark = (not flat[meth]) and np.log2(max(v, 1.0)) > 1.4
+            ax.text(j, i, 'same' if flat[meth] else f'x{v:.2f}', ha='center', va='center', fontsize=8.5,
+                    color='white' if dark else '#1f1f1d')
+            if k == best and not flat[meth]:
+                ax.add_patch(plt.Rectangle((j - 0.48, i - 0.42), 0.96, 0.84, fill=False, ec='#1f1f1d', lw=1.6))
+    ax.set_xticks(range(len(kts)))
+    ax.set_xticklabels([f'{k:g}' for k in kts])
+    ax.set_xlabel('keypoint threshold (0.015: imcui\'s own; 0.2: the presets\')')
+    ax.set_yticks(range(len(order)))
+    ax.set_yticklabels([f'{k}  ({int(n[k])} job{"s" if n[k] != 1 else ""}' + (', no effect)' if flat[k] else ')')
+                        for k in order], fontsize=9)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    jobs = ', '.join(sorted(a['job'].unique()))
+    ax.set_title(f'Threshold tests ({jobs})\nerror against the method\'s best, median over the jobs (boxed: best)',
+                 loc='left', fontsize=11)
+    fig.tight_layout()
+    fig.savefig(png, dpi=140)
+    plt.close(fig)
+    return png
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('log_dir', nargs='?', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'log'))
@@ -810,6 +887,7 @@ def main(argv=None) -> int:
     plot_fast_top(table, os.path.join(out, 'TOP_UNDER_1S.png'), note=f"{jobs['job'].nunique()} job(s) with truth.")
     plot_detector_time(table, os.path.join(out, 'DETECTOR_TIME.png'), a.log_dir,
                        note=f"{jobs['job'].nunique()} job(s) with truth.")
+    plot_threshold_tests(a.log_dir, os.path.join(out, 'THRESHOLD_TESTS.png'))
     print(f"{jobs['job'].nunique()} job(s) with truth -> {top_png}, {lines_png}, {ta_png}")
     sel, since = recent_jobs(jobs, a.after_job)
     if sel:

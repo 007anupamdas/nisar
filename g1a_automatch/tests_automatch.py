@@ -2662,8 +2662,8 @@ def test_gui_dialog():
         keep_sel = w.get_job()
         w.kt_test.setChecked(True)
         kj = w.get_job()
-        kp = {d: v.get('api.detect_threshold') for d, v in kj['detector_params'].items() if d in _Pk.IMCUI_KEYPOINT}
-        others = [d for d in kj['detectors'] if d not in _Pk.IMCUI_KEYPOINT and
+        kp = {d: v.get('api.detect_threshold') for d, v in kj['detector_params'].items() if d in _Pk.KT_TEST_METHODS}
+        others = [d for d in kj['detectors'] if d not in _Pk.KT_TEST_METHODS and
                   'api.detect_threshold' in (kj['detector_params'].get(d) or {})]
         w.kt_test.setChecked(False)
         w.set_job(kj)
@@ -3046,20 +3046,33 @@ def threshold_test_check(tmp):
             rows.append({'rank': 0, 'channel': 'band4', 'sweep': 'win1024_nfauto', 'detector': name,
                          'matcher': 'internal', 'ransac': 'lmeds45', 'truth_rmse_m': 100 + 400 * abs(kt - best),
                          'truth_reached': 15, 'truth_total': 16, 'sec_per_window': 0.8 - kt})
+    for kt in P.KT_TEST_VALUES:              # a method the threshold does not change
+        rows.append({'rank': 0, 'channel': 'band4', 'sweep': 'win1024_nfauto',
+                     'detector': 'imw-ripe-nn' if kt == 0.015 else f'imw-ripe-nn-kt{str(kt).replace(".", "p")}',
+                     'matcher': 'internal', 'ransac': 'lmeds45', 'truth_rmse_m': 300.0, 'truth_reached': 15,
+                     'truth_total': 16, 'sec_per_window': 0.5})
     rows.append({'rank': 0, 'channel': 'band4', 'sweep': 'win1024_nfauto', 'detector': 'imw-roma',
                  'matcher': 'internal', 'ransac': 'lmeds45', 'truth_rmse_m': 90, 'truth_reached': 16,
                  'truth_total': 16, 'sec_per_window': 1.0})
     _pd.DataFrame(rows).to_csv(os.path.join(d, 'TRUTH_RANKING.csv'), index=False)
     png = TC.threshold_plot(d)
     out = _pd.read_csv(os.path.join(d, 'THRESHOLD_TEST.csv'))
-    best = out.loc[out.groupby('method')['score'].idxmin()].set_index('method')['kt'].to_dict()
+    bk, flat = TC.best_thresholds(out)
+    best = {k: v for k, v in bk.to_dict().items() if k not in flat}
+    import automatch_deviation as D
+    os.makedirs(os.path.join(tmp, 'kt_logs'), exist_ok=True)
+    import shutil as _sh
+    _sh.copyfile(os.path.join(d, 'TRUTH_RANKING.csv'), os.path.join(tmp, 'kt_logs', 'TRUTH_RANKING_9001.csv'))
+    pooled = D.plot_threshold_tests(os.path.join(tmp, 'kt_logs'), os.path.join(tmp, 'kt_logs', 'THRESHOLD_TESTS.png'))
     job, _ = P.job_for('MV', '/d/G1A_MV_x.tif', '/r', '/o', '/t/pts_band4.csv', mode='slow')
     kts = {d_: v.get('api.detect_threshold') for d_, v in job['detector_params'].items() if d_ in P.IMCUI_KEYPOINT}
     check('threshold test: THRESHOLD_TEST.png, the best keypoint threshold per imcui method from the truth (dense '
-          'ones left out); a preset job runs each at the one measured threshold 0.2, SMNN at 0.9 only',
-          (os.path.exists(png), best, TC._kt_of('imw-alike-nn-kt0p05-fsp1'), set(map(tuple, kts.values())),
-           job['smnn_thresholds']),
-          (True, {'imw-aliked-lg': 0.2, 'imw-sfd2-nn': 0.1}, ('imw-alike-nn-fsp1', 0.05), {(0.2,)}, [0.9]))
+          'ones left out; one the threshold does not change: no effect, not a best); pooled THRESHOLD_TESTS.png; '
+          'a preset job runs each at the one measured threshold 0.2, SMNN at 0.9 only',
+          (os.path.exists(png), best, flat, bk['imw-ripe-nn'], TC._kt_of('imw-alike-nn-kt0p05-fsp1'),
+           set(map(tuple, kts.values())), job['smnn_thresholds'], os.path.basename(pooled)),
+          (True, {'imw-aliked-lg': 0.2, 'imw-sfd2-nn': 0.1}, ['imw-ripe-nn'], 0.2, ('imw-alike-nn-fsp1', 0.05),
+           {(0.2,)}, [0.9], 'THRESHOLD_TESTS.png'))
 
 
 def speed_groups_check(tmp):

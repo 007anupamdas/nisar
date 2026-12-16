@@ -1926,8 +1926,13 @@ megapixel, on one window size (auto: the sensor's). With a truth file,
 belong in the full window, and the presets carry what they validated.
 
 **Threshold test** (full window, Detectors: *threshold test*): each ticked
-imcui keypoint method runs at keypoint thresholds 0.015, 0.05, 0.1, 0.2 and
-0.3 in the same job, here or packed for the server. With a truth file,
+imcui keypoint method the threshold changes (SuperPoint, LANet, LiftFeat, RDD,
+R2D2) runs at keypoint thresholds 0.015, 0.05, 0.1, 0.2 and 0.3 in the same
+job, here or packed for the server. In jobs 1694 and 1695, ALIKE, ALIKED,
+D2Net, DarkFeat, RIPE, RoRD and SFD2 found the same points at every value, so
+they run once. `python automatch_deviation.py` pools every threshold test in
+the logs into `THRESHOLD_TESTS.png`: per method and threshold, the error
+against the method's best, as the median over the jobs. With a truth file,
 `THRESHOLD_TEST.png` in the output folder compares truth error, truth points
 reached and time per window, and rings the best threshold per method. The
 values that win across test jobs then go into the presets automatch_run uses.

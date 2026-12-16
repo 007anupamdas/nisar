@@ -2947,11 +2947,12 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         grp.addStretch(1)
         lay.addLayout(grp)
         tst = QtWidgets.QHBoxLayout()
-        self.kt_test = QtWidgets.QCheckBox('threshold test: the ticked imcui keypoint methods at keypoint thresholds '
-                                           '0.015, 0.05, 0.1, 0.2, 0.3')
+        self.kt_test = QtWidgets.QCheckBox('threshold test: the ticked SuperPoint, LANet, LiftFeat, RDD, R2D2 at '
+                                           'keypoint thresholds 0.015, 0.05, 0.1, 0.2, 0.3')
         self.kt_test.setToolTip('A test run (here or packed for the server): each ticked imcui keypoint method '
-                                '(SFD2, ALIKED, DarkFeat, RDD, RIPE, LiftFeat, D2Net ...) runs once per keypoint '
-                                'threshold in the same job (0.015 is imcui\'s own, 0.2 the one the presets use). '
+                                'the threshold changes (SuperPoint, LANet, LiftFeat, RDD, R2D2; jobs 1694 / 1695: '
+                                'ALIKE, ALIKED, D2Net, DarkFeat, RIPE, RoRD, SFD2 gave the same points at every '
+                                'value, so they run once) runs once per keypoint threshold in the same job (0.015 is imcui\'s own, 0.2 the one the presets use). '
                                 'With a truth file, THRESHOLD_TEST.png in the output folder compares their truth '
                                 'error, truth points reached and time per window; the best value then goes into '
                                 'the presets automatch_run uses')
@@ -3486,7 +3487,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         if getattr(self, 'kt_test', None) is not None and self.kt_test.isChecked():
             import automatch_presets as _P
             for d in dets:
-                if d in _P.IMCUI_KEYPOINT:
+                if d in _P.KT_TEST_METHODS:
                     out[d] = dict(out.get(d) or {}, **{'api.detect_threshold': list(_P.KT_TEST_VALUES)})
         return out
 
