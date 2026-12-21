@@ -5095,6 +5095,80 @@ def J_default_classes():
     return J.normalize({})['cloud_mask_classes']
 
 
+def test_ml_cloud_robust(tmp):
+    """ML infrared tests that cannot put a whole scene under cloud: a
+    calibration offset between bands (split / ice) and cold clear ground
+    (under 240 K) stay clear; a mask hiding nearly all the scene is not
+    applied; the fingerprint changes for ML cloud runs, not for others."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    import automatch_cloud as C
+    import automatch_cloudphys as P
+    import automatch_job as J
+    H, W, px = 120, 120, 1200.0
+    yy, xx = np.mgrid[0:H, 0:W]
+    valid = np.ones((H, W), bool)
+    thick = (yy - 35) ** 2 + (xx - 35) ** 2 < 14 ** 2
+    cirrus = (yy > 75) & (yy < 105) & (xx > 70) & (xx < 110)
+    rest = ~thick & ~cirrus
+
+    def bts(ground, off, cloud_k=228.0):
+        bt = {u: ground + off[u] for u in P.ML_UM}
+        for u in P.ML_UM:
+            bt[u] = np.where(thick, cloud_k + 0.3 * (u - 10.8), bt[u])
+        bt[10.8] = np.where(cirrus, ground - 2.0, bt[10.8])
+        bt[12.0] = np.where(cirrus, ground + off[12.0] - 5.0, bt[12.0])
+        return bt
+    ground = 300.0 + 3 * np.sin(xx / 15.0)
+    # the 12 um band reads 3 K cold and the 8.5 um band 3 K warm, everywhere (calibration)
+    biased = {7.35: -40.0, 8.5: 1.5, 9.6: -25.0, 10.8: 0.0, 12.0: -4.0, 13.25: -30.0}
+    cls, info = P.ir_mask(bts(ground, biased), valid, px)
+    # cold clear ground (a winter night in the mountains): 230 K, a colder cloud on it
+    good = {7.35: -40.0, 8.5: -1.5, 9.6: -25.0, 10.8: 0.0, 12.0: -1.0, 13.25: -30.0}
+    cold_ground = 230.0 + 2 * np.sin(xx / 15.0)
+    ccls, cinfo = P.ir_mask(bts(cold_ground, good, cloud_k=200.0), valid, px)
+    check('phys ML: a calibration offset between bands (12 um 3 K cold, 8.5 um 3 K warm) does not make the scene '
+          'cloud: clear ground clear, cirrus and thick cloud still found; cold clear ground (230 K) is not cloud',
+          ((cls[rest] == 0).mean() > 0.99, (cls[cirrus] == 2).mean() > 0.97, (cls[thick] == 1).mean() > 0.97,
+           round(info['split_clear_k'], 1), round(info['ice_clear_k'], 1),
+           (ccls[rest] == 0).mean() > 0.97, (ccls[thick] == 1).mean() > 0.97),
+          (True, True, True, 4.0, 1.5, True, True))
+    # a mask hiding the whole scene is not applied (cloud_max_share), unless asked
+    d = os.path.join(tmp, 'ml_skip')
+    os.makedirs(d, exist_ok=True)
+    img = os.path.join(d, 'G1A_ML_G_SKIP.tif')
+    with rasterio.open(img, 'w', driver='GTiff', width=40, height=40, count=1, dtype='float32', crs='EPSG:32644',
+                       transform=from_origin(500000, 2500000, 1200, 1200), nodata=0) as f:
+        f.write(np.full((1, 40, 40), 900.0, np.float32))
+    mask = os.path.join(d, 'CLOUD_MASK.tif')
+    with rasterio.open(mask, 'w', driver='GTiff', width=40, height=40, count=1, dtype='uint8', crs='EPSG:32644',
+                       transform=from_origin(500000, 2500000, 1200, 1200), nodata=255) as f:
+        f.write(np.ones((1, 40, 40), np.uint8))
+    info0 = {'key': 'k', 'mask': mask, 'cloud_pct': 100.0, 'thick_pct': 100.0, 'thin_pct': 0.0, 'shadow_pct': 0.0,
+             'test_very_cold_pct': 100.0, 'bt108_median_k': 231.0, 'radiance_unit': 'W/cm2/sr/um'}
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        out1, run1 = C._finish({'cloud_mask_classes': [1]}, img, dict(info0), ['band1'], d, '')
+        out2, run2 = C._finish({'cloud_mask_classes': [1], 'cloud_max_share': 1.0}, img, dict(info0), ['band1'], d, '')
+    job = J.normalize({'input_path': img, 'detectors': ['disk'], 'cloud_mask': 'on'})
+    k_def = J._sweep_key(job, 512, None)
+    k_same = J._sweep_key(dict(job, cloud_max_share=0.9), 512, None)
+    k_chg = J._sweep_key(dict(job, cloud_max_share=0.95), 512, None)
+    blob_ml = J._key_blob(job, 512, None)
+    blob_off = J._key_blob(dict(job, cloud_mask='none'), 512, None)
+    blob_mv = J._key_blob(dict(job, input_path=os.path.join(d, 'G1A_MV_G_X.tif')), 512, None)
+    check('cloud mask hiding the whole scene: not applied (said so, with the tests that fired), applied with '
+          'cloud_max_share 1; cloud_max_share at its default leaves the fingerprint as before; ML cloud runs carry '
+          'the infrared tests\' version',
+          (out1, run1['mask_applied'], 'NOT APPLIED' in buf.getvalue(), 'very cold 100 %' in buf.getvalue(),
+           list(out2), run2['mask_applied'], k_def == k_same, k_def != k_chg, 'cloud_max_share' in blob_ml,
+           blob_ml.get('_ir_tests'), '_ir_tests' in blob_off, '_ir_tests' in blob_mv),
+          ({}, False, True, True, ['band1'], True, True, True, False, C.IR_TESTS_VERSION, False, False))
+
+
 def test_cloud_phys(tmp):
     """Cloud masks from physics for ML (infrared tests) and HS (SWIR tests):
     Planck round trip, the radiance unit found from the values, thick cloud
@@ -6646,6 +6720,7 @@ def main():
         test_cloud_mask(tmp)
         test_cloud_sweep(tmp)
         test_cloud_phys(tmp)
+        test_ml_cloud_robust(tmp)
         test_tiraux(tmp)
         test_reflect_models(tmp)
         test_destripe(tmp)

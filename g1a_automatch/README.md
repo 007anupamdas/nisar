@@ -1260,21 +1260,40 @@ unless `cloud_min_blob_km2` sets one (0 by default).
   13.25 µm (B1–B6), unless the band descriptions state other centres.
   - **cold:** BT10.8 is colder than the clear sky by `cloud_ir_dt_k` (8 K).
     Thick cloud is twice that, or colder than `cloud_ir_cold_k` (240 K).
+    The 240 K test applies only where the clear sky around is warmer than
+    240 K by `cloud_ir_dt_k`, so cold clear ground (a winter night in the
+    mountains) is not cloud.
   - **clear sky:** taken from earlier scenes of the same ground when
     `cloud_ir_clear` lists them (each pixel's warmest; the same hour is
     best). Otherwise it comes from the scene itself: the 90th percentile of
     ~100 km blocks. From the scene alone, a cold mountain looks like cloud;
     with earlier scenes it does not (tested).
+  - **Band differences against the scene's own clear ground.** The split,
+    ice and high tests also compare each pixel with the clear ground: the
+    median difference over the scene's warmest pixels at 10.8 µm. A
+    calibration offset of a kelvin or two between two ML bands shifts every
+    pixel alike, and with fixed thresholds alone it put a whole ML scene
+    under cloud. The clear-ground levels are written to `CLOUD_PARAMS_*.txt`
+    (`split_clear_k`, `ice_clear_k`, `high_*_clear_k`).
   - **split window:** BT10.8 − BT12.0 above the Saunders & Kriebel
-    threshold for its temperature, × `cloud_ir_split_scale` (1). This
-    finds thin cirrus.
-  - **ice:** BT8.5 − BT10.8 > 0.5 K.
-  - **high:** the CO₂ (13.25 µm) or water-vapour (7.35 µm) band is within
-    8 K of the window band, while the window band is colder than clear sky.
+    threshold for its temperature, × `cloud_ir_split_scale` (1), and 1 K
+    above the clear ground's difference. This finds thin cirrus.
+  - **ice:** BT8.5 − BT10.8 > 0.5 K and 1 K above the clear ground's.
+  - **high:** the CO₂ (13.25 µm) or water-vapour (7.35 µm) band has made up
+    three quarters of its clear-ground deficit to the window band (within
+    8 K at most), while the window band is colder than clear sky. A band
+    with under 2 K of deficit over clear ground is left out.
   - **edges:** a ragged 10.8 µm field next to cold pixels.
   - **Classes:** thick = cold by twice the threshold, very cold, or high;
     thin = the other tests. Blobs smaller than `cloud_min_blob_km2` are
     dropped.
+- **A mask that would hide nearly the whole scene is not applied.** If the
+  masked classes cover more than `cloud_max_share` (0.9) of the valid
+  pixels, the log says *NOT APPLIED* with the tests that fired, and the
+  scene is matched unmasked; the cross-check keeps only where the detectors
+  agree. This applies to every sensor. Set `cloud_max_share` to 1 to apply
+  such a mask anyway. `CLOUD_INFO.json` records `masked_share` and
+  `mask_applied`.
 - **HS, the SWIR tests** (daylight; at night they say so and mask nothing):
   - **cirrus:** L1380 / L1250 is above its clear level by `cloud_swir_k`
     (4) robust standard deviations. Water vapour hides the ground at

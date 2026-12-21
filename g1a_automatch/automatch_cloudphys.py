@@ -19,14 +19,23 @@ ABI, Himawari AHI, Meteosat SEVIRI) use on the same channels; day and night.
              value of each pixel over them, best at the same hour -- the
              geostationary advantage), else from the scene itself (the 90th
              percentile of ~100 km blocks, never below the scene's 60th).
-             Colder than ir_cold_k (240 K) is cloud whatever.
+             Colder than ir_cold_k (240 K) is cloud too, where the clear sky
+             around is warmer than that by ir_dt_k (cold ground is not cloud).
+  clear      the band-difference tests below are also measured against the
+  ground     scene's own clear ground: the median difference over its warmest
+             pixels at 10.8 um (within 1 K of the clear sky). A calibration
+             offset between two bands shifts every pixel alike; with fixed
+             thresholds alone it once put a whole G1A ML scene under cloud.
   split      BT10.8 - BT12.0 above the split-window threshold for its BT10.8
-             (about Saunders & Kriebel 1988, nadir; x ir_split_scale): thin
-             cirrus.
-  ice        BT8.5 - BT10.8 > 0.5 K: ice cloud (clear ground is negative there).
-  high       BT13.25 - BT10.8 or BT7.35 - BT10.8 above -8 K while colder than
-             clear by 3 K: high, opaque cloud (over clear warm ground the CO2
-             and water-vapour bands are 20-40 K colder than the window).
+             (about Saunders & Kriebel 1988, nadir; x ir_split_scale) and 1 K
+             above the clear ground's difference: thin cirrus.
+  ice        BT8.5 - BT10.8 > 0.5 K and 1 K above the clear ground's: ice cloud
+             (clear ground is negative there).
+  high       BT13.25 - BT10.8 or BT7.35 - BT10.8 within a quarter of the clear
+             ground's deficit (at most -8 K) while colder than clear by 3 K:
+             high, opaque cloud (over clear warm ground the CO2 and water-vapour
+             bands are 20-40 K colder than the window; a band that is not, with
+             under 2 K of deficit, is left out).
   edges      3 x 3 standard deviation of BT10.8 (valid pixels only) > 1.5 K
              where colder than clear by half of ir_dt_k, next to a pixel the
              cold test found: the ragged edges of cloud (textured ground away
@@ -222,12 +231,36 @@ def _blobs(mask: np.ndarray, px_m: float, min_km2: float) -> np.ndarray:
     return keep[lab]
 
 
+CLEAR_WARM_K = 1.0          # 'clearly clear': within this of the clear-sky BT10.8 (or warmer)
+SPLIT_MARGIN_K = 1.0        # split window: also this far above the scene's clear-ground difference
+ICE_MARGIN_K = 1.0          # ice (8.5 - 10.8): also this far above the scene's clear-ground difference
+HIGH_RECOVER = 0.25         # high: the CO2 / water-vapour band within this share of its clear-ground deficit
+
+
+def _clear_level(x: np.ndarray, warm: np.ndarray, valid: np.ndarray, min_share: float = 0.02) -> Optional[float]:
+    """The median of x over the clearly clear pixels (the warmest at 10.8 um),
+    or None when there are too few of them (a scene almost all cloud)."""
+    sel = warm & valid & np.isfinite(x)
+    if int(sel.sum()) < max(50, int(min_share * int(valid.sum()))):
+        return None
+    return float(np.median(x[sel]))
+
+
 def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: Optional[np.ndarray] = None,
             dt_k: float = 8.0, split_scale: float = 1.0, cold_k: float = 240.0, min_blob_km2: float = 0.0
             ) -> Tuple[np.ndarray, Dict]:
     """Classes (0 clear, 1 thick, 2 thin, 255 no data) from brightness
     temperatures {band centre um: BT}; module docstring. Returns (classes,
-    the share of the valid pixels each test flags)."""
+    the share of the valid pixels each test flags, and the clear-ground
+    levels the band-difference tests were measured from).
+
+    The band-difference tests (split, ice, high) are measured against the
+    scene's own clear ground (its warmest pixels at 10.8 um), not only against
+    fixed numbers: a calibration offset of a kelvin or two between two bands
+    shifts every pixel alike, and with fixed thresholds alone it put a whole
+    G1A ML scene under 'cloud'. The 240 K test applies only where the clear
+    sky around is warmer than that by dt_k (cold ground, a winter night in the
+    mountains, is not cloud)."""
     near = (lambda um: next((k for k in bt if abs(k - um) < 0.6), None))
     k108, k12, k85, k133, k73 = near(10.8), near(12.0), near(8.5), near(13.25), near(7.35)
     if k108 is None:
@@ -236,15 +269,38 @@ def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: 
     if clear is None:
         clear = clear_sky_spatial(b108, valid, px_m)
     cold_by = clear - b108
-    tests = {'cold': cold_by > dt_k, 'very cold': (cold_by > 2.0 * dt_k) | (b108 < cold_k)}
+    warm = cold_by <= CLEAR_WARM_K
+    levels: Dict[str, float] = {}
+    tests = {'cold': cold_by > dt_k,
+             'very cold': (cold_by > 2.0 * dt_k) | ((b108 < cold_k) & (clear > cold_k + dt_k))}
     if k12 is not None:
-        tests['split'] = (b108 - bt[k12]) > np.interp(b108, SPLIT_T, SPLIT_D) * float(split_scale)
+        d = b108 - bt[k12]
+        split = d > np.interp(b108, SPLIT_T, SPLIT_D) * float(split_scale)
+        lv = _clear_level(d, warm, valid)
+        if lv is not None:
+            levels['split_clear_k'] = round(lv, 2)
+            split &= d > lv + SPLIT_MARGIN_K * float(split_scale)
+        tests['split'] = split
     if k85 is not None:
-        tests['ice'] = (bt[k85] - b108) > 0.5
+        d = bt[k85] - b108
+        ice = d > 0.5
+        lv = _clear_level(d, warm, valid)
+        if lv is not None:
+            levels['ice_clear_k'] = round(lv, 2)
+            ice &= d > lv + ICE_MARGIN_K
+        tests['ice'] = ice
     high = np.zeros_like(valid)
-    for k in (k133, k73):
-        if k is not None:
-            high |= (bt[k] - b108) > -8.0
+    for name, k in (('13.25', k133), ('7.35', k73)):
+        if k is None:
+            continue
+        d = bt[k] - b108
+        lv = _clear_level(d, warm, valid)
+        if lv is None:
+            high |= d > -8.0
+            continue
+        levels[f'high_{name}_clear_k'] = round(lv, 2)
+        if lv < -2.0:                  # the band absorbs: a high cloud top brings it near the window's BT
+            high |= d > max(-8.0, HIGH_RECOVER * lv)
     tests['high'] = high & (cold_by > 3.0)
     import cv2
     core = cv2.dilate((tests['cold'] & valid).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
@@ -257,8 +313,10 @@ def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: 
     cls[thick & cloud] = 1
     cls[~valid] = 255
     nv = max(int(valid.sum()), 1)
-    return cls, {f'test_{k.replace(" ", "_")}_pct': round(100.0 * float((v & valid).sum()) / nv, 2)
-                 for k, v in tests.items()}
+    out = {f'test_{k.replace(" ", "_")}_pct': round(100.0 * float((v & valid).sum()) / nv, 2)
+           for k, v in tests.items()}
+    out.update(levels)
+    return cls, out
 
 
 def _above_ground(x: np.ndarray, k: float) -> float:

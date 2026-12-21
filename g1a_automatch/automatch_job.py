@@ -835,6 +835,7 @@ DEFAULT_JOB: Dict = {
     'cloud_band_choice': 'spec', # spec: red / green / nir by the band specs; quality: the 3 crispest bands
     'cloud_bands': [],           # three bands named explicitly (wins over cloud_band_choice)
     'cloud_mask_classes': [1],   # masked: 1 thick cloud, 2 thin cloud, 3 shadow
+    'cloud_max_share': 0.9,      # a mask hiding more of the scene than this is not applied (1: always applied)
     'cloud_refine': True,        # keep only the model's clouds that are bright blobs (below)
     'cloud_bright_pct': 90.0,    # bright: above this percentile of the clear ground, both visible bands
     'cloud_min_blob_km2': 0.0,   # 0: every cloud pixel counts (clouds come in every size); > 0: drop smaller patches
@@ -1765,6 +1766,9 @@ def _config_for(job: Dict, win: int, nf: Optional[int], res: float, out_dir: str
 
 
 # Job keys that cannot change what the matcher computes for a sweep point.
+# Settings added after results were saved: in the fingerprint only when changed from these
+# defaults, so earlier results still resume
+_KEY_ONLY_IF_CHANGED = {'cloud_max_share': 0.9}
 _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_points_per_chip',
                         'device', 'cloud_device',        # the same results on either GPU: resume across them
                         'save_match_images', 'weights_cache_dir', 'truth_csv', 'truth_radius_m',
@@ -1780,8 +1784,18 @@ _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_
 
 def _key_blob(job: Dict, win: int, nf: Optional[int]) -> Dict:
     """What the resume fingerprint of one sweep point is made of."""
-    blob = {k: v for k, v in job.items() if k not in _RESULT_NEUTRAL_KEYS}
+    blob = {k: v for k, v in job.items() if k not in _RESULT_NEUTRAL_KEYS
+            and not (k in _KEY_ONLY_IF_CHANGED and v == _KEY_ONLY_IF_CHANGED[k])}
     blob.update({'_window': win, '_num_features': nf, '_v': 1})
+    try:                                   # ML masked by the infrared tests: their version (the mask changed)
+        if cloud_on(job):
+            import automatch_cloud as _C
+            import automatch_presets as _P
+            sensor = _P.sensor_of(job.get('input_path') or '')
+            if sensor == 'ML' and _C.method_for(job, sensor) == 'ir':
+                blob['_ir_tests'] = _C.IR_TESTS_VERSION
+    except Exception:
+        pass
     try:
         st = os.stat(job['input_path'])
         blob['_input'] = [st.st_size, int(st.st_mtime)]
@@ -2283,7 +2297,7 @@ def run_job(job: Dict) -> Dict:
             job = dict(job, _channel_rasters={**ext, **(job.get('_channel_rasters') or {})})
             scene.channel_override = dict(job['_channel_rasters'])
     if cloud_on(job):
-        job = dict(job, _channel_rasters=prepare_cloud_mask(job, scene, out_root))
+        job = dict(job, _channel_rasters=prepare_cloud_mask(job, scene, out_root) or job.get('_channel_rasters') or {})
     job = dict(job, _window_prep=window_prep_for(job, scene))
     if job.get('interior_filter') and scene.kind == 'raster':
         set_interior_filter(job, scene, out_root)

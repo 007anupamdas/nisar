@@ -100,6 +100,7 @@ TARGET_NM = {'red': 650.0, 'green': 560.0, 'nir': 860.0}
 MAX_OFFSET_NM = 40.0                  # a band further than this from the target does not stand in for it
 CLASS_NAMES = {0: 'clear', 1: 'thick cloud', 2: 'thin cloud', 3: 'cloud shadow'}
 MASK_VERSION = 3                      # 2: confidence threshold, brightness check, quicklook; 3: bright blobs
+IR_TESTS_VERSION = 2                  # ML infrared tests: band differences against the scene's clear ground
 
 
 
@@ -989,7 +990,9 @@ def _prepare_phys(job: Dict, path: str, method: str, channels: List[str], cache_
                                    'unit': unit,
                                    'clear': clear_paths, 'from': src, 'stamps': stamps,
                                    'from_method': str(job.get('cloud_from_method') or 'auto'),
-                                   'grow': int(job.get('cloud_from_margin_px') or 0)}, sort_keys=True).encode()
+                                   'grow': int(job.get('cloud_from_margin_px') or 0),
+                                   **({'ir_v': IR_TESTS_VERSION} if method == 'ir' else {})},
+                                  sort_keys=True).encode()
                        ).hexdigest()
     if method in MODEL_METHODS:      # the device does not change the mask: not in the key
         opts = dict(opts, device=job.get('cloud_device') or '')
@@ -1046,11 +1049,37 @@ def _prepare_phys(job: Dict, path: str, method: str, channels: List[str], cache_
     return _finish(job, path, info, channels, cache_dir, out_dir)
 
 
+MAX_SHARE = 0.9      # a mask hiding more of the scene than this is not applied (cloud_max_share)
+
+
+def masked_share(mask_path: str, classes: List[int]) -> float:
+    """The share of the valid pixels (not 255) in the masked classes."""
+    import rasterio as rio
+    with rio.open(mask_path) as m:
+        cls = m.read(1)
+    nv = int((cls != 255).sum())
+    return float(np.isin(cls, classes).sum()) / nv if nv else 0.0
+
+
+def _why_all(info: Dict) -> str:
+    """The tests that flagged the most, for the message when a mask is not applied."""
+    tests = sorted(((k[5:-4].replace('_', ' '), v) for k, v in info.items()
+                    if k.startswith('test_') and k.endswith('_pct') and isinstance(v, (int, float))),
+                   key=lambda kv: -kv[1])
+    parts = [f'{n} {v:.0f} %' for n, v in tests[:3] if v > 0]
+    if info.get('bt108_median_k') is not None:
+        parts.append(f"median BT10.8 {info['bt108_median_k']} K read as {info.get('radiance_unit')}")
+    return '; '.join(parts)
+
+
 def _finish(job: Dict, path: str, info: Dict, channels: List[str], cache_dir: str, out_dir: str
             ) -> Tuple[Dict[str, List], Dict]:
     classes = [int(c) for c in (job.get('cloud_mask_classes') or [1])]
     dilate = int(job.get('cloud_dilate_px') or 0)
     key = info['key']
+    max_share = float(job.get('cloud_max_share', MAX_SHARE) or 0)
+    share = masked_share(info['mask'], classes) if os.path.exists(info.get('mask') or '') else 0.0
+    skip = 0 < max_share < share
     sure = (f"; confidence >= {info.get('min_confidence')}" if info.get('min_confidence') is not None else '')
     print(f"[Cloud] {info['cloud_pct']:.1f} % cloud (thick {info['thick_pct']:.1f}, thin {info['thin_pct']:.1f}), "
           f"{info['shadow_pct']:.1f} % shadow ({info.get('band_choice')}{sure}); masking classes {classes}, "
@@ -1061,6 +1090,11 @@ def _finish(job: Dict, path: str, info: Dict, channels: List[str], cache_dir: st
               f"{info.get('removed_small_blob_pct')} % in small specks, {info.get('removed_far_shadow_pct')} % shadow "
               f"far from cloud dropped ({info.get('blobs')} cloud blob(s); CLOUD_QUICKLOOK_MODEL.png is the "
               f"model's own)", flush=True)
+    if skip:
+        print(f"[Cloud] NOT APPLIED: masking classes {classes} would hide {100 * share:.0f} % of the scene, more than "
+              f"cloud_max_share {100 * max_share:.0f} % -- most likely the tests, not the sky ({_why_all(info)}). "
+              f"The scene is matched unmasked (the cross-check keeps only where the detectors agree); see "
+              f"CLOUD_QUICKLOOK.png, and set cloud_max_share to 1 to apply such a mask anyway", flush=True)
     if info.get('dark_cloud_pct') is not None and info['dark_cloud_pct'] > 20:
         print(f"[Cloud] CHECK: {info['dark_cloud_pct']:.0f} % of the 'cloud' pixels are darker than the median "
               f"clear ground -- ground is probably taken for cloud. Raise cloud_min_confidence (e.g. 0.85) or "
@@ -1083,16 +1117,18 @@ def _finish(job: Dict, path: str, info: Dict, channels: List[str], cache_dir: st
                                                            for c in classes),
                                'grown_px': dilate,
                                'cloud_pct': info.get('cloud_pct'), 'thick_pct': info.get('thick_pct'),
-                               'shadow_pct': info.get('shadow_pct')}, merge=True, stamp=stamp)
+                               'shadow_pct': info.get('shadow_pct'), 'masked_share': round(share, 4),
+                               'mask_applied': not skip}, merge=True, stamp=stamp)
     out = {}
-    for ch in channels:
+    for ch in ([] if skip else channels):
         b = int(re.sub(r'\D', '', ch) or 1)
         tag = hashlib.sha1(json.dumps([key, b, classes, dilate]).encode()).hexdigest()[:10]
         mp = os.path.join(cache_dir, f'{ch}_cloudmasked_{tag}.tif')
         if not os.path.exists(mp):
             masked_band(path, b, info['mask'], mp, classes, dilate)
         out[ch] = [mp, 1]
-    run_info = dict(info, classes_masked=classes, dilate_px=dilate)
+    run_info = dict(info, classes_masked=[] if skip else classes, dilate_px=dilate, masked_share=round(share, 4),
+                    mask_applied=not skip)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
         with open(os.path.join(out_dir, 'CLOUD_INFO.json'), 'w', encoding='utf-8') as f:
