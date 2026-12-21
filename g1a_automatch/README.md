@@ -1228,12 +1228,25 @@ Every pixel is judged on its own. Clouds come in every shape and size
 unless `cloud_min_blob_km2` sets one (0 by default).
 
 - **Radiance:** pixel value × `radiance_scale` (0.001), in `radiance_unit`
-  (W/cm²/sr/µm for every G1A sensor). For ML, if that unit does not give
-  Earth temperatures at 10.8 µm (median 200–330 K), the unit that does is
-  used instead, with a WARNING in the log (`auto`: always the one nearest
-  285 K). The log and `CLOUD_PARAMS` name the unit and the median
-  temperature found; check that they look right (about 280–310 K over
-  warm clear ground).
+  (W/cm²/sr/µm for every G1A sensor); `radiance_unit` `K` means the values
+  are brightness temperatures (× `radiance_scale`, e.g. 0.01).
+- **ML values, how they are read.** A reading is taken only if it gives Earth
+  temperatures (median BT10.8 200–330 K) and the window bands agree:
+  BT10.8 − BT12.0 between −2 and +6 K, BT8.5 − BT10.8 between −10 and +4 K.
+  In order:
+  1. the stated unit;
+  2. **stored brightness temperature:** every band's median reads 170–340 K
+     at × 0.01 (or 0.1, 1), and all bands lie within a factor 1.35 of each
+     other (radiance differs about fourfold between 7.35 and 10.8 µm);
+  3. the radiance unit that fits.
+
+  G1A ML products hold brightness temperature in hundredths of a kelvin
+  (about 30 000 = 300 K). Read as scaled radiance, job 1701's scene came out
+  at 231 K in the unit that looked most Earth-like, with the bands 11 K and
+  30 K apart, and every test masked it all. When nothing fits, the cloud
+  step stops with a message instead of masking with nonsense. The log and
+  `CLOUD_PARAMS` say how the values were read and the median temperature
+  (about 280–310 K over warm clear ground).
 - **MV / HV, the VNIR tests** (Fmask-like, without SWIR or thermal;
   daylight). Reflectance is relative: radiance / solar irradiance at the
   band centre. The unknown sun elevation scales every band alike, so the

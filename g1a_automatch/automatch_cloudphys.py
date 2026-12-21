@@ -6,12 +6,17 @@ and HyS-VNIR (HV).
 
 ML -- infrared tests, as the operational geostationary cloud masks (GOES
 ABI, Himawari AHI, Meteosat SEVIRI) use on the same channels; day and night.
-  radiance   value x radiance_scale (G1A: scaled radiance, 0.001) in
-             radiance_unit (G1A: W/cm2/sr/um). If that unit gives no Earth-
-             like brightness temperatures (median 200-330 K at 10.8 um), the
-             unit that does (W/m2/sr/um, mW/cm2/sr/um, mW/m2/sr/um or per
-             wavenumber) is taken instead, with a warning in the log; 'auto'
-             always takes the one nearest 285 K.
+  values     value x radiance_scale (G1A: scaled radiance, 0.001) in
+             radiance_unit (G1A: W/cm2/sr/um); radiance_unit K: brightness
+             temperature (x radiance_scale, e.g. 0.01). A reading is taken only
+             when it gives Earth temperatures (median 200-330 K at 10.8 um)
+             with the window bands agreeing (BT10.8 - BT12.0 -2..+6 K, BT8.5 -
+             BT10.8 -10..+4 K): read_bt. Otherwise stored brightness
+             temperature is recognised (every band's median 170-340 K at
+             x 0.01 / 0.1 / 1, all within a factor 1.35 -- radiance differs
+             about fourfold across the bands; G1A ML holds BT in hundredths of
+             a kelvin), else the radiance unit that fits, with a note in the
+             log; when nothing fits the mask is not made (the job says why).
   BT         inverse Planck at each band's centre: 7.35, 8.5, 9.6, 10.8, 12.0,
              13.25 um (MX-LWIR B1-B6) unless the band descriptions say others.
   cold       BT10.8 colder than clear sky by ir_dt_k (8 K). Clear sky: from
@@ -138,16 +143,26 @@ UNIT_ALIASES = {'w/cm2/str/um': 'W/cm2/sr/um', 'w/cm^2/sr/um': 'W/cm2/sr/um', 'w
                 'w/m2/str/um': 'W/m2/sr/um', 'w m-2 sr-1 um-1': 'W/m2/sr/um', 'mw/cm2/str/um': 'mW/cm2/sr/um'}
 
 
+BT_UNIT = 'K'                      # the values are brightness temperatures (kelvin after radiance_scale)
+BT_FACTORS = (0.01, 0.1, 1.0)      # stored brightness temperature tried: hundredths of a kelvin first (G1A ML)
+SPLIT_AGREE_K = (-2.0, 6.0)        # a reading is taken only when the window bands agree: median BT10.8 - BT12.0
+ICE_AGREE_K = (-10.0, 4.0)         # ... and BT8.5 - BT10.8 within these (a wrong unit pulls the bands apart)
+
+
 def unit_name(unit: str) -> str:
-    """A radiance unit as UNITS names it ('auto' stays), or ValueError."""
+    """A radiance unit as UNITS names it ('auto' stays; 'K' / kelvin / BT:
+    the values are brightness temperatures), or ValueError."""
     u = str(unit or 'auto').strip()
     if u.lower() == 'auto':
         return 'auto'
+    if u.lower() in ('k', 'kelvin', 'bt', 'brightness temperature'):
+        return BT_UNIT
     u = UNIT_ALIASES.get(u.lower().replace('µ', 'u').replace('μ', 'u'), u.replace('µ', 'u').replace('μ', 'u'))
     for name, _ in UNITS:
         if name.lower() == u.lower():
             return name
-    raise ValueError(f'radiance unit {unit!r}: one of auto, ' + ', '.join(n for n, _ in UNITS))
+    raise ValueError(f'radiance unit {unit!r}: one of auto, K (brightness temperature), '
+                     + ', '.join(n for n, _ in UNITS))
 
 
 def to_si(v: np.ndarray, um: float, unit: str) -> np.ndarray:
@@ -188,6 +203,134 @@ def to_bt(rad: Dict[float, np.ndarray], valid: np.ndarray, unit: str = 'auto'
     name, med, _ = pick_unit(rad, valid, unit)
     conv = dict(UNITS)[name]
     return {um: planck_bt(conv(r, um), um).astype(np.float32) for um, r in rad.items()}, name, med
+
+
+def planck_radiance(T: np.ndarray, um: float) -> np.ndarray:
+    """Spectral radiance (W m-2 sr-1 um-1) of brightness temperature T (K) at um."""
+    T = np.maximum(np.asarray(T, np.float64), 1.0)
+    return C1 / (um ** 5 * np.expm1(C2 / (um * T)))
+
+
+def _median(a: np.ndarray, valid: np.ndarray) -> float:
+    x = a[valid]
+    x = x[np.isfinite(x)]
+    return float(np.median(x)) if x.size else float('nan')
+
+
+def bt_agrees(bt: Dict[float, np.ndarray], valid: np.ndarray) -> Tuple[bool, str]:
+    """(whether brightness temperatures look like Earth's, why not): median
+    BT10.8 in 200-330 K, and the window bands agreeing -- median BT10.8 -
+    BT12.0 in SPLIT_AGREE_K (-2..+6 K: water vapour makes it positive), BT8.5
+    - BT10.8 in ICE_AGREE_K (-10..+4 K: clear ground is negative, down to
+    about -8 K over quartz sand; ice cloud a little positive). A wrong
+    unit (or radiance taken for something else) pulls the bands apart: read as
+    per-wavenumber radiance, job 1701's ML scene gave 231 K with the 12 and
+    8.5 um bands 11 K and 30 K away, and every test fired."""
+    near = (lambda um: next((k for k in bt if abs(k - um) < 0.6), None))
+    k108, k12, k85 = near(10.8), near(12.0), near(8.5)
+    if k108 is None:
+        return False, 'no 10.8 um band'
+    med = _median(bt[k108], valid)
+    if not 200.0 <= med <= 330.0:
+        return False, f'median BT10.8 {med:.0f} K'
+    if k12 is not None:
+        d = _median(bt[k108] - bt[k12], valid)
+        if not SPLIT_AGREE_K[0] <= d <= SPLIT_AGREE_K[1]:
+            return False, f'BT10.8 - BT12.0 {d:+.0f} K'
+    if k85 is not None:
+        d = _median(bt[k85] - bt[k108], valid)
+        if not ICE_AGREE_K[0] <= d <= ICE_AGREE_K[1]:
+            return False, f'BT8.5 - BT10.8 {d:+.0f} K'
+    return True, ''
+
+
+def stored_bt_factor(raw: Dict[float, np.ndarray], valid: np.ndarray) -> Optional[float]:
+    """The factor that turns the stored values into brightness temperature
+    (0.01: hundredths of a kelvin, ...) when they are BT rather than radiance:
+    every band's median reads 170-340 K with it, and the bands lie within a
+    factor 1.35 of each other (radiance differs about fourfold between 7.35
+    and 10.8 um; brightness temperatures do not). None otherwise."""
+    meds = [_median(a, valid) for a in raw.values()]
+    if not meds or any(not np.isfinite(m) or m <= 0 for m in meds):
+        return None
+    if max(meds) / min(meds) > 1.35:
+        return None
+    for f in BT_FACTORS:
+        if all(170.0 <= m * f <= 340.0 for m in meds):
+            return f
+    return None
+
+
+def read_bt(raw: Dict[float, np.ndarray], valid: np.ndarray, scale: float = 0.001, unit: str = 'auto'
+            ) -> Dict:
+    """Brightness temperatures {um: BT} from an ML image's stored values,
+    {'bt', 'unit' (the radiance unit taken, or 'K'), 'factor' (what the values
+    were multiplied by), 'median' (BT10.8), 'note' (when the stated unit was
+    overruled), 'rad_si' (W m-2 sr-1 um-1)}:
+      1. unit 'K': the values x scale are brightness temperatures;
+      2. the stated radiance unit (values x scale), when the bands agree
+         (bt_agrees);
+      3. stored brightness temperature (stored_bt_factor: G1A ML products
+         hold BT in hundredths of a kelvin, ~30000 = 300 K);
+      4. the radiance unit whose bands agree, nearest 285 K.
+    ValueError when nothing reads as Earth temperatures with agreeing bands:
+    a mask from such numbers is nonsense (it put a whole scene under cloud)."""
+    u = unit_name(unit)
+    tried = []
+
+    def as_rad(name):
+        conv = dict(UNITS)[name]
+        return {um: planck_bt(conv(a * scale, um), um).astype(np.float32) for um, a in raw.items()}
+
+    def done(bt, name, factor, note=''):
+        k108 = min(bt, key=lambda um: abs(um - 10.8))
+        rad = ({um: planck_radiance(b, um) for um, b in bt.items()} if name == BT_UNIT
+               else {um: to_si(a * scale, um, name) for um, a in raw.items()})
+        return {'bt': bt, 'unit': name, 'factor': factor, 'median': _median(bt[k108], valid), 'note': note,
+                'rad_si': rad}
+    if u == BT_UNIT:
+        bt = {um: (a * scale).astype(np.float32) for um, a in raw.items()}
+        ok, why = bt_agrees(bt, valid)
+        if ok:
+            return done(bt, BT_UNIT, scale)
+        tried.append(f'K x {scale:g} ({why})')
+    elif u != 'auto':
+        bt = as_rad(u)
+        ok, why = bt_agrees(bt, valid)
+        if ok:
+            return done(bt, u, scale)
+        tried.append(f'{u} x {scale:g} ({why})')
+    f = stored_bt_factor(raw, valid)
+    if f is not None:
+        bt = {um: (a * f).astype(np.float32) for um, a in raw.items()}
+        ok, why = bt_agrees(bt, valid)
+        if ok:
+            note = ('' if u == 'auto' else
+                    f'NOTE: the values are brightness temperatures in units of {f:g} K, not radiance in {u}; read '
+                    f'so (median BT10.8 {_median(bt[min(bt, key=lambda um: abs(um - 10.8))], valid):.0f} K). Set '
+                    f'radiance_unit K and radiance_scale {f:g} to say so.')
+            return done(bt, BT_UNIT, f, note)
+        tried.append(f'brightness temperature x {f:g} ({why})')
+    best = None
+    for name, _ in UNITS:
+        bt = as_rad(name)
+        ok, why = bt_agrees(bt, valid)
+        if not ok:
+            tried.append(f'{name} ({why})')
+            continue
+        med = _median(bt[min(bt, key=lambda um: abs(um - 10.8))], valid)
+        if best is None or abs(med - 285.0) < best[0]:
+            best = (abs(med - 285.0), name, bt, med)
+    if best is not None:
+        note = ('' if u == 'auto' else
+                f'WARNING: read as {u} the bands give no Earth temperatures ({"; ".join(tried[:1])}); {best[1]} '
+                f'gives {best[3]:.0f} K with the bands agreeing and is used. Check radiance_scale and radiance_unit.')
+        return done(best[2], best[1], scale, note)
+    k108 = min(raw, key=lambda um: abs(um - 10.8))
+    raise ValueError(f'the thermal values (median {_median(raw[k108], valid):.0f} at 10.8 um) read as no Earth '
+                     f'temperatures with agreeing bands: tried ' + '; '.join(tried[:4])
+                     + '. Set radiance_unit and radiance_scale from the product metadata (K with radiance_scale '
+                       '0.01 for brightness temperature in hundredths of a kelvin).')
 
 
 def _local_std(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -593,8 +736,11 @@ def clear_from_scenes(paths: Sequence[str], onto: str, scale: float = 0.001, uni
                 nd = s.nodata if s.nodata is not None else 0
                 a = s.read(b).astype(np.float64)
                 v = np.isfinite(a) & (a != nd)
-                bt, _, _ = to_bt({um[b - 1]: a * scale}, v, unit)
-                src = np.where(v, bt[um[b - 1]], np.nan).astype(np.float32)
+                if unit_name(unit) == BT_UNIT:            # stored brightness temperature (x scale)
+                    src = np.where(v, a * scale, np.nan).astype(np.float32)
+                else:
+                    bt, _, _ = to_bt({um[b - 1]: a * scale}, v, unit)
+                    src = np.where(v, bt[um[b - 1]], np.nan).astype(np.float32)
                 out = np.full(shape, np.nan, np.float32)
                 reproject(src, out, src_transform=s.transform, src_crs=s.crs, src_nodata=np.nan,
                           dst_transform=tr, dst_crs=crs, dst_nodata=np.nan, resampling=Resampling.bilinear)

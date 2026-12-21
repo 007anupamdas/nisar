@@ -720,6 +720,17 @@ def test_e2e_cloudfilter(tmp):
            os.path.getmtime(os.path.join(out, 'TRUTH_RANKING.csv')) == before, R.POINT_MASK is None,
            row.get('rmse_after_m') is not None),
           (True, True, True, True, True, True))
+    allc = os.path.join(tmp, 'all_cloud.tif')
+    with rasterio.open(allc, 'w', **prof) as dst:
+        dst.write(np.ones_like(cls), 1)
+    import contextlib as _cl
+    import io as _io
+    with _cl.redirect_stdout(_io.StringIO()) as _buf:
+        row_all = CF.filter_job(out, mask_path=allc, classes=[1], dilate_px=0, cross={'top_n': 0},
+                                out_name='CLOUDFREE_ALLCLOUD')
+    check('cloudfilter: a mask hiding the whole scene is not applied (nothing rejected, said so)',
+          (row_all.get('cloud_applied'), row_all.get('masked_share'), (row_all.get('rejected_pct') or 0) == 0,
+           'NOT APPLIED' in _buf.getvalue()), (False, 1.0, True, True))
 
 
 def test_target(tmp):
@@ -5134,6 +5145,39 @@ def test_ml_cloud_robust(tmp):
            round(info['split_clear_k'], 1), round(info['ice_clear_k'], 1),
            (ccls[rest] == 0).mean() > 0.97, (ccls[thick] == 1).mean() > 0.97),
           (True, True, True, 4.0, 1.5, True, True))
+    # G1A ML products store brightness temperature in hundredths of a kelvin (job 1701: ~30000 = 300 K);
+    # read as scaled radiance (the default) every test fired. Recognised now; nonsense values stop the mask.
+    d0 = os.path.join(tmp, 'ml_bt')
+    os.makedirs(d0, exist_ok=True)
+    bt_img = os.path.join(d0, 'G1A_ML_G_07DEC2026_BT.tif')
+    stored = bts(ground, good)
+    with rasterio.open(bt_img, 'w', driver='GTiff', width=W, height=H, count=6, dtype='uint16', crs='EPSG:32644',
+                       transform=from_origin(500000, 2500000, px, px), nodata=0) as f:
+        f.write(np.stack([np.round(stored[u] * 100.0) for u in P.ML_UM]).astype(np.uint16))
+    import contextlib as _cl
+    import io as _io
+    with _cl.redirect_stdout(_io.StringIO()) as out_bt:
+        dbt = C.load_phys(bt_img, 'ir', 'ML', 0.001, (), 'W/cm2/sr/um')
+        ibt = C.compute_phys(bt_img, 'ir', os.path.join(d0, 'mask'), C.phys_options({}, 'ir'), 'ML', data=dbt)
+    with rasterio.open(ibt['mask']) as m:
+        cbt = m.read(1)
+    rb_k = P.read_bt({u: stored[u] for u in P.ML_UM}, valid, 1.0, 'K')
+    junk = {u: np.full((H, W), 5000.0) for u in P.ML_UM}     # flat in radiance: no real scene
+    junk2 = {u: np.full((H, W), v) for u, v in zip(P.ML_UM, (120.0, 9000.0, 40.0, 5000.0, 700.0, 30.0))}
+    junk_err = ''
+    for jk in (junk, junk2):
+        try:
+            P.read_bt(jk, valid, 0.001, 'W/cm2/sr/um')
+            junk_err += 'read;'
+        except ValueError as e:
+            junk_err += 'Set radiance_unit;' if 'Set radiance_unit' in str(e) else str(e)
+    check('phys ML: brightness temperature stored in hundredths of a kelvin is recognised (not taken for radiance): '
+          'ground ~300 K, clear ground clear, cloud found, the log says so; radiance_unit K reads it as given; '
+          'values that read as no Earth temperatures with agreeing bands stop the mask',
+          (dbt['unit'], dbt['value_factor'], abs(dbt['bt108_median_k'] - 300) < 3, 'brightness temperatures' in
+           (dbt.get('unit_note') or ''), (cbt[rest] == 0).mean() > 0.99, (cbt[thick] == 1).mean() > 0.97,
+           rb_k['unit'], rb_k['note'], junk_err),
+          ('K', 0.01, True, True, True, True, 'K', '', 'Set radiance_unit;Set radiance_unit;'))
     # a mask hiding the whole scene is not applied (cloud_max_share), unless asked
     d = os.path.join(tmp, 'ml_skip')
     os.makedirs(d, exist_ok=True)
@@ -5317,7 +5361,7 @@ def test_cloud_phys(tmp):
     check('phys: an ML image keeps its own mask and gets the VNIR mask added where that covers it',
           ((cu[thick] == 1).mean() > 0.97, (cu[laid & ~cirrus] == 1).mean() > 0.95,
            (cu[cirrus] >= 1).mean() > 0.97, abs(pinfo['covered_by_laid_pct'] - 25) < 2,
-           'the mask from G1A_MV_G_PHYS' in pinfo['band_choice'], 'radiance read as mW/m2/sr/cm-1' in buf.getvalue()),
+           'the mask from G1A_MV_G_PHYS' in pinfo['band_choice'], 'values read as radiance in mW/m2/sr/cm-1' in buf.getvalue()),
           (True, True, True, True, True, True))
     with rasterio.open(rasters['band4'][0]) as m:
         mb = m.read(1)

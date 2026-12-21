@@ -207,7 +207,18 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
         row.update({'classes': ' '.join(str(c) for c in classes), 'dilate_px': dilate_px,
                     'sensor': info.get('sensor'), 'cloud_pct': info.get('cloud_pct'),
                     'thick_pct': info.get('thick_pct'), 'cloud_method': info.get('model'), 'mask': info.get('mask')})
-        samplers.append(('cloud', point_sampler(info['mask'], classes, dilate_px, crs)))
+        import automatch_cloud as C
+        max_share = float(job.get('cloud_max_share', C.MAX_SHARE) or 0)
+        share = C.masked_share(info['mask'], classes)
+        row['masked_share'] = round(share, 4)
+        if 0 < max_share < share:            # most likely the tests, not the sky: every match would go
+            print(f"[CloudFilter] {name}: NOT APPLIED -- the mask would hide {100 * share:.0f} % of the scene, more "
+                  f"than cloud_max_share {100 * max_share:.0f} % ({C._why_all(info)}); see {out}/CLOUD_QUICKLOOK.png",
+                  flush=True)
+            row['cloud_applied'] = False
+        else:
+            row['cloud_applied'] = True
+            samplers.append(('cloud', point_sampler(info['mask'], classes, dilate_px, crs)))
     if 'interior' in kinds:
         if interior_mask_path:
             ii = {'mask': interior_mask_path, 'interior_pct': None}

@@ -100,7 +100,7 @@ TARGET_NM = {'red': 650.0, 'green': 560.0, 'nir': 860.0}
 MAX_OFFSET_NM = 40.0                  # a band further than this from the target does not stand in for it
 CLASS_NAMES = {0: 'clear', 1: 'thick cloud', 2: 'thin cloud', 3: 'cloud shadow'}
 MASK_VERSION = 3                      # 2: confidence threshold, brightness check, quicklook; 3: bright blobs
-IR_TESTS_VERSION = 2                  # ML infrared tests: band differences against the scene's clear ground
+IR_TESTS_VERSION = 3                  # ML: 2 band differences against the clear ground; 3 stored BT read (read_bt)
 
 
 
@@ -783,12 +783,11 @@ def load_phys(path: str, method: str, sensor: str, scale: float = 0.001, clear_p
         raw = {k: P.destripe(a, valid) for k, a in raw.items()}
     out = {'valid': valid, 'px': px, 'prof': prof}
     if method in ('ir', 'tiraux'):
-        rad = {u: a * scale for u, a in raw.items()}
-        used, _, note = P.pick_unit(rad, valid, unit)
-        bt, used, med = P.to_bt(rad, valid, used)
+        rb = P.read_bt(raw, valid, scale, unit)
+        bt, used, med, note = rb['bt'], rb['unit'], rb['median'], rb['note']
         if note:
             print(f'[Cloud] {note}', flush=True)
-        clear = P.clear_from_scenes(list(clear_paths), path, scale, used) if clear_paths else None
+        clear = (P.clear_from_scenes(list(clear_paths), path, rb['factor'], used) if clear_paths else None)
         if clear is not None:
             k108 = min(bt, key=lambda u: abs(u - 10.8))
             gaps = ~np.isfinite(clear)
@@ -798,7 +797,7 @@ def load_phys(path: str, method: str, sensor: str, scale: float = 0.001, clear_p
         inv = np.where(valid, -bt[k108], np.nan)                   # cold (cloud) shows bright
         out.update({'bt': bt, 'clear': clear, 'unit': used, 'unit_note': note, 'bt108_median_k': round(med, 1),
                     'show': np.stack([inv, inv, inv]),
-                    'rad_si': {u: P.to_si(r, u, used) for u, r in rad.items()}})
+                    'rad_si': rb['rad_si'], 'value_factor': rb['factor']})
     else:
         L = {w: P.to_si(a * scale, w / 1000.0, unit if P.unit_name(unit) != 'auto' else 'W/m2/sr/um')
              for w, a in raw.items()}
@@ -818,7 +817,7 @@ def compute_phys(path: str, method: str, out_dir: str, opts: Dict, sensor: str, 
     if method == 'ir':
         cls, tests = P.ir_mask(d['bt'], valid, px, d['clear'], **opts)
         extra = {'radiance_unit': d['unit'], 'radiance_unit_stated': unit, 'unit_warning': d.get('unit_note') or '',
-                 'bt108_median_k': d['bt108_median_k'],
+                 'bt108_median_k': d['bt108_median_k'], 'value_factor': d.get('value_factor'),
                  'clear_sky': (f'warmest of {len(clear_paths)} earlier scene(s)' if d['clear'] is not None
                                else 'from the scene (90th percentile of ~100 km blocks)')}
     elif method == 'vnir':
@@ -991,7 +990,7 @@ def _prepare_phys(job: Dict, path: str, method: str, channels: List[str], cache_
                                    'clear': clear_paths, 'from': src, 'stamps': stamps,
                                    'from_method': str(job.get('cloud_from_method') or 'auto'),
                                    'grow': int(job.get('cloud_from_margin_px') or 0),
-                                   **({'ir_v': IR_TESTS_VERSION} if method == 'ir' else {})},
+                                   **({'ir_v': IR_TESTS_VERSION} if method in ('ir', 'tiraux') else {})},
                                   sort_keys=True).encode()
                        ).hexdigest()
     if method in MODEL_METHODS:      # the device does not change the mask: not in the key
@@ -1017,8 +1016,10 @@ def _prepare_phys(job: Dict, path: str, method: str, channels: List[str], cache_
               f"Earth-Sun {info['earth_sun_au']} AU", flush=True)
     how = _phys_text(method, opts)
     if method in ('ir', 'tiraux'):
-        print(f"[Cloud] radiance read as {info['radiance_unit']} (x {scale:g}): median BT10.8 "
-              f"{info['bt108_median_k']} K; clear sky {info.get('clear_sky', '-')}", flush=True)
+        print(f"[Cloud] values read as " + ('brightness temperature' if info['radiance_unit'] == 'K'
+                                            else f"radiance in {info['radiance_unit']}")
+              + f" (x {info.get('value_factor', scale):g}): median BT10.8 {info['bt108_median_k']} K; clear sky "
+                f"{info.get('clear_sky', '-')}", flush=True)
     if method == 'vnir':
         print(f"[Cloud] bands {info['vnir_bands']}; clear sky {info['clear_sky']}", flush=True)
     if info.get('night'):
@@ -1309,8 +1310,10 @@ def _standalone_phys(path: str, out_dir: str, sensor: str, method: str, opts: Op
         print(f"[Cloud] {own['bands_used']}; TOA reflectance with the sun zenith {own['sun_zenith']}, "
               f"Earth-Sun {own['earth_sun_au']} AU", flush=True)
     if method in ('ir', 'tiraux'):
-        print(f"[Cloud] radiance read as {own['radiance_unit']} (x {scale:g}): median BT10.8 "
-              f"{own['bt108_median_k']} K; clear sky {own.get('clear_sky', '-')}", flush=True)
+        print(f"[Cloud] values read as " + ('brightness temperature' if own['radiance_unit'] == 'K'
+                                            else f"radiance in {own['radiance_unit']}")
+              + f" (x {own.get('value_factor') or scale:g}): median BT10.8 {own['bt108_median_k']} K; clear sky "
+                f"{own.get('clear_sky', '-')}", flush=True)
     if method == 'vnir':
         print(f"[Cloud] bands {own['vnir_bands']}; clear sky {own['clear_sky']}", flush=True)
     if own.get('night'):

@@ -1862,10 +1862,13 @@ class CloudTestDialog(QtWidgets.QDialog):
         self.scale.setToolTip('radiance = pixel value x this (G1A metadata: scaled radiance, scaling factor 0.001)')
         self.unit = QtWidgets.QComboBox()
         self.unit.setEditable(True)
-        self.unit.addItems(['W/cm2/sr/um', 'mW/cm2/sr/um', 'W/m2/sr/um', 'mW/m2/sr/cm-1', 'auto'])
+        self.unit.addItems(['W/cm2/sr/um', 'mW/cm2/sr/um', 'W/m2/sr/um', 'mW/m2/sr/cm-1', 'K', 'auto'])
         self.unit.setCurrentText(str(job.get('radiance_unit') or 'W/cm2/sr/um'))
-        self.unit.setToolTip('unit of the scaled radiance (G1A: W/cm²/sr/µm). ML: if it gives no Earth temperatures '
-                             'the unit that does is used, with a warning in the log; auto: always the one that fits.')
+        self.unit.setToolTip('unit of the scaled radiance (G1A: W/cm²/sr/µm); K: the values are brightness '
+                             'temperature (x the scale, e.g. 0.01). ML: a reading is taken only when it gives Earth '
+                             'temperatures with the window bands agreeing; G1A ML products storing brightness '
+                             'temperature in hundredths of a kelvin are recognised (a note in the log); when nothing '
+                             'fits, the cloud step says so and stops.')
         hu = QtWidgets.QHBoxLayout()
         hu.addWidget(self.scale)
         hu.addWidget(QtWidgets.QLabel('unit'))
