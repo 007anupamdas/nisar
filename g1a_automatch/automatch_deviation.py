@@ -900,6 +900,15 @@ def main(argv=None) -> int:
     plot_fast_top(lt, os.path.join(out, 'TOP_RANKERS.png'), max_spw=1e9, top=15,
                   title=f'Top methods per sensor, {len(last)} jobs above {a.min_job} ({span}): accuracy first, then speed',
                   note=f"{len(last)} server job(s) with truth above {a.min_job}, {span}.")
+    kt = (table['variant'].astype(str) + table['matcher'].astype(str)).str.extract(r'kt(0p\d+)')[0]
+    nkt = kt.groupby(table['job']).nunique()
+    tj = sorted(nkt[nkt > 1].index, key=lambda j: (len(str(j)), str(j)))
+    if tj:
+        plot_fast_top(table[table['job'].isin(tj)], os.path.join(out, 'TOP_RANKERS_THRESHOLD_JOBS.png'),
+                      max_spw=1e9, top=15,
+                      title=f'Top methods per sensor, the {len(tj)} threshold-test jobs ({tj[0]}-{tj[-1]}): '
+                            f'accuracy first, then speed',
+                      note=f"{len(tj)} job(s) with the keypoint-threshold test; each method at its best threshold.")
     print(f"{jobs['job'].nunique()} job(s) with truth -> {top_png}, {lines_png}, {ta_png}")
     sel, since = recent_jobs(jobs, a.after_job)
     if sel:
