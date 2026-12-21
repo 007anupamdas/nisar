@@ -1,0 +1,27 @@
+made: 2026-12-21 13:59:19
+model: OmniCloudMask
+automatch: automatch 2026.11.06, code 82b14a0b (C:\Users\dqe\PycharmProjects\g1a_automatch)
+image: V:\ICIGDev\GPUPOC\input\dqe\g1a\268568641\input\G1A_HV_G_12NOV2026_261112063017_26111204_SPLC00GTD_02_1.tif
+check: VNIR tests: thick where brighter than the clear ground by 3 spreads (or than the clear sky of earlier scenes x 1.3) and white (spectral spread below 0.25), thin at half the brightness (and high cloud by 940 nm water vapour where there is such a band); shadow near cloud within 10 km; no size limit (every pixel on its own)
+radiance_scale: 0.001
+pixel_m: 315.0
+thick_pct: 13.81
+thin_pct: 16.9
+shadow_pct: 0.77
+cloud_pct: 30.71
+method: vnir
+test_bright_pct: 16.59
+test_white_pct: 94.52
+test_blue_pct: 70.21
+test_thin_bright_pct: 26.92
+test_vapour_pct: 23.92
+test_dark_pct: 0.77
+whiteness_cloud_median: 0.044
+vnir_bands: blue B29 (485 nm), green B47 (556 nm), red B71 (650 nm), nir B124 (858 nm), vapour B145 (941 nm), vapour_ref B126 (866 nm)
+clear_sky: from the scene (the darker half is ground)
+sensor: HV
+band_choice: VNIR tests: thick where brighter than the clear ground by 3 spreads (or than the clear sky of earlier scenes x 1.3) and white (spectral spread below 0.25), thin at half the brightness (and high cloud by 940 nm water vapour where there is such a band); shadow near cloud within 10 km; no size limit (every pixel on its own)
+masked_classes: thick cloud
+grown_px: 2
+masked_share: 0.1381
+mask_applied: True
