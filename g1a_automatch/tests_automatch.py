@@ -713,7 +713,7 @@ def test_e2e_cloudfilter(tmp):
           ('omnicloudmask', ['band5', 'band4', 'band6'], True, True, 'csmask'))
     before = os.path.getmtime(os.path.join(out, 'TRUTH_RANKING.csv'))
     row = CF.filter_job(out, mask_path=mp, classes=[1], dilate_px=0, cross={'top_n': 0})
-    free = os.path.join(out, 'CLOUDFREE')
+    free = os.path.join(out, 'CLOUDMASKED')
     rk = pd.read_csv(os.path.join(free, 'TRUTH_RANKING.csv')) if os.path.exists(
         os.path.join(free, 'TRUTH_RANKING.csv')) else pd.DataFrame()
     import automatch_bench as B
@@ -722,7 +722,7 @@ def test_e2e_cloudfilter(tmp):
           (cf_row.get('cloudfree_rejected_pct') == row.get('rejected_pct'), len(cf_det) > 0), (True, True))
     check('cloudfilter e2e: about half the matches rejected, scored again in CLOUDFREE/, the job\'s own '
           'ranking untouched, the filter switched off afterwards',
-          (20 < (row.get('rejected_pct') or 0) < 80, len(rk) > 0, os.path.exists(os.path.join(free, 'CLOUDFREE_SUMMARY.csv')),
+          (20 < (row.get('rejected_pct') or 0) < 80, len(rk) > 0, os.path.exists(os.path.join(free, 'CLOUDMASKED_SUMMARY.csv')),
            os.path.getmtime(os.path.join(out, 'TRUTH_RANKING.csv')) == before, R.POINT_MASK is None,
            row.get('rmse_after_m') is not None),
           (True, True, True, True, True, True))
@@ -2645,12 +2645,13 @@ def test_gui_dialog():
         cdlg.jobs.setText('1690-1710')
         cdlg.to.setText('D:/upload')
         cdlg.split.setValue(1.8)
-        cdlg.take['CLOUDFREE'].setChecked(True)
+        cdlg.take['CLOUDMASKED'].setChecked(True)
+        cdlg.extras.setChecked(False)
         cdlg.take['FILTERED'].setChecked(False)
         check('gui: Tools -> Collect files for upload: the job folders, the jobs, where to, the log split size',
               (cdlg.args(), any(a.text() == 'Collect files for upload…' for a in w.menuBar().actions()[0].menu().actions())),
               (['collect', 'V:/ICIGDev/GPUPOC/output', '--to', 'D:/upload', '--jobs', '1690-1710', '--split-mb', '1.8',
-                '--filtered', 'CLOUDFREE'],
+                '--filtered', 'CLOUDMASKED'],
                True))
         cdlg.close()
         fdlg = w.filter_dialog(run=False)
@@ -3135,28 +3136,30 @@ def renamed_log_check(tmp):
     _pd.DataFrame([{'rank': 1}]).to_csv(os.path.join(nj, 'TRUTH_RANKING.csv'), index=False)
     _pd.DataFrame([{'detector': 'disk'}]).to_csv(os.path.join(nj, 'PERFORMANCE.csv'), index=False)
     open(os.path.join(nj, 'CLOUD_PARAMS_20261220_010101.txt'), 'w').write('x\n')
-    os.makedirs(os.path.join(nj, 'CLOUDFREE'), exist_ok=True)
+    os.makedirs(os.path.join(nj, 'CLOUDFREE'), exist_ok=True)               # an earlier version's name
     _pd.DataFrame([{'rank': 1}]).to_csv(os.path.join(nj, 'CLOUDFREE', 'TRUTH_RANKING.csv'), index=False)
     _pd.DataFrame([{'job': 'x'}]).to_csv(os.path.join(nj, 'CLOUDFREE', 'CLOUDFREE_SUMMARY.csv'), index=False)
     before = sorted(os.listdir(nj))
     dest = os.path.join(tmp, 'collected')
     with _cl.redirect_stdout(_io.StringIO()):
-        rows = CO.collect(nj, dest)
-        CO.collect(nj, os.path.join(tmp, 'collected_split'), split_mb=0.0001)   # ~100 bytes: parts
+        rows = CO.collect(nj, dest)                 # the four needed: log, job_used, TRUTH_RANKING, PERFORMANCE
+        CO.collect(nj, os.path.join(tmp, 'collected_split'), split_mb=0.0001)
+        CO.collect(nj, os.path.join(tmp, 'collected_all'), extras=True, filtered=['CLOUDMASKED'])   # ~100 bytes: parts
     check('files renamed in a job folder to be copied (job_used_1710.json, TRUTH_RANKING_1710.csv, the log in '
           'parts ...): the job is found and the usual names copied back (the renamed stay); an upload folder of '
           'several jobs is left alone; collect copies a job\'s upload files named by its job, the job folder '
-          'unchanged, the log split into parts when asked',
+          'unchanged, the log split into parts when asked; extras and the cloud-masked results (earlier name '
+          'CLOUDFREE/ too) only when asked',
           ([os.path.basename(r) for r in runs], state, restored, log_ok, sorted(os.listdir(up)),
            sorted(os.listdir(dest)), sorted(os.listdir(nj)) == before,
            sorted(n for n in os.listdir(os.path.join(tmp, 'collected_split')) if n.startswith('automatch_'))[:2],
-           rows[0]['job']),
+           rows[0]['job'], sorted(os.listdir(os.path.join(tmp, 'collected_all')))[:3]),
           (['output1710'], 'finished', ['CLOUD_PARAMS_20261219_073035.txt', 'RUN_MANIFEST.csv', 'TRUTH_RANKING.csv',
                                         'automatch.log', 'job_used.json'], True,
            ['automatch_1690.log', 'automatch_1691.log', 'job_used_1690.json', 'job_used_1691.json'],
-           ['CLOUDFREE_SUMMARY_1720.csv', 'CLOUDFREE_TRUTH_RANKING_1720.csv', 'CLOUD_PARAMS_20261220_010101_1720.txt',
-            'PERFORMANCE_1720.csv', 'TRUTH_RANKING_1720.csv', 'automatch_1720.log', 'job_used_1720.json'], True, ['automatch_1720aa.log', 'automatch_1720ab.log'],
-           '1720'))
+           ['PERFORMANCE_1720.csv', 'TRUTH_RANKING_1720.csv', 'automatch_1720.log', 'job_used_1720.json'], True, ['automatch_1720aa.log', 'automatch_1720ab.log'],
+           '1720', ['CLOUDFREE_SUMMARY_1720.csv', 'CLOUDFREE_TRUTH_RANKING_1720.csv',
+                    'CLOUD_PARAMS_20261220_010101_1720.txt']))
     parts = os.path.join(tmp, 'renamed_logs', 'parts_only')
     os.makedirs(parts, exist_ok=True)
     open(os.path.join(parts, 'automatch_1711aa.log'), 'w').write(head + 'x' * 1000)

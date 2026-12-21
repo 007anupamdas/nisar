@@ -1388,8 +1388,8 @@ class CollectDialog(QtWidgets.QDialog):
         self.setWindowTitle('Collect files for upload')
         self.settings = settings
         f = QtWidgets.QFormLayout(self)
-        f.addRow(QtWidgets.QLabel('Copies each finished job\'s log, job_used.json, TRUTH_RANKING, PERFORMANCE, '
-                                  'THRESHOLD_TEST, CLOUD_INFO and CLOUD_PARAMS into one folder, named by the job '
+        f.addRow(QtWidgets.QLabel('Copies each finished job\'s log, job_used.json, TRUTH_RANKING and PERFORMANCE '
+                                  '(and the extras ticked below) into one folder, named by the job '
                                   '(automatch_1706.log, TRUTH_RANKING_1706.csv ...). The job folders are not '
                                   'changed; PNGs are left out.'))
         self.folder = PathRow('dir')
@@ -1410,12 +1410,15 @@ class CollectDialog(QtWidgets.QDialog):
         self.split.setValue(float(settings.value('collect_split', 0.0) or 0.0))
         self.split.setToolTip('Logs larger than this are cut into parts aa, ab, ... at line ends (0: whole)')
         f.addRow('Split logs over', self.split)
+        self.extras = QtWidgets.QCheckBox('Also extras (CLOUD_INFO, CLOUD_PARAMS, TRUTH_CHECK, CROSS_SUMMARY)')
+        self.extras.setChecked(str(settings.value('collect_extras', 'false')).lower() == 'true')
+        f.addRow('', self.extras)
         hf = QtWidgets.QHBoxLayout()
         self.take = {}
-        for sub in ('CLOUDFREE', 'FILTERED'):
+        for sub in ('CLOUDMASKED', 'FILTERED'):
             cb = QtWidgets.QCheckBox(sub)
-            cb.setChecked(str(settings.value(f'collect_{sub}', 'true')).lower() == 'true')
-            cb.setToolTip(f"Filter points' results in <job>/{sub}/, as {sub}_TRUTH_RANKING_<job>.csv ...")
+            cb.setChecked(str(settings.value(f'collect_{sub}', 'false')).lower() == 'true')
+            cb.setToolTip(f"Filter points' results in <job>/{sub}/" + (' (or CLOUDFREE/, its earlier name)' if sub == 'CLOUDMASKED' else '') + f", as {sub}_TRUTH_RANKING_<job>.csv ...")
             self.take[sub] = cb
             hf.addWidget(cb)
         hf.addStretch(1)
@@ -1432,7 +1435,11 @@ class CollectDialog(QtWidgets.QDialog):
             a += ['--jobs', self.jobs.text().strip()]
         if self.split.value() > 0:
             a += ['--split-mb', f'{self.split.value():g}']
-        a += ['--filtered'] + [k for k, cb in self.take.items() if cb.isChecked()]
+        if self.extras.isChecked():
+            a.append('--extras')
+        taken = [k for k, cb in self.take.items() if cb.isChecked()]
+        if taken:
+            a += ['--filtered'] + taken
         return a
 
     def _accept(self):
@@ -1442,7 +1449,8 @@ class CollectDialog(QtWidgets.QDialog):
             return
         for k, v in (('collect_folder', self.folder.text().strip()), ('collect_jobs', self.jobs.text().strip()),
                      ('collect_to', self.to.text().strip()), ('collect_split', self.split.value()),
-                     ('collect_CLOUDFREE', self.take['CLOUDFREE'].isChecked()),
+                     ('collect_CLOUDMASKED', self.take['CLOUDMASKED'].isChecked()),
+                     ('collect_extras', self.extras.isChecked()),
                      ('collect_FILTERED', self.take['FILTERED'].isChecked())):
             self.settings.setValue(k, v)
         self.accept()
@@ -1734,7 +1742,7 @@ class BenchDialog(QtWidgets.QDialog):
         self.accuracy.toggled.connect(lambda on: [w.setEnabled(on) for w in (self.subcell, self.subcell_keep)])
         self.cloud_free = QtWidgets.QCheckBox('cloud-free: also score every job without its matches on cloud')
         self.cloud_free.setToolTip('The cloud mask of each job\'s input by its sensor (MV: OmniCloudMask on bands '
-                                   '5, 4, 6; HV VNIR, HS SWIR, ML infrared tests), results in <job>/CLOUDFREE/; '
+                                   '5, 4, 6; HV VNIR, HS SWIR, ML infrared tests), results in <job>/CLOUDMASKED/; '
                                    'adds cloudfree_* columns and BENCH_*_CLOUDFREE.csv')
         self.cloud_free.setChecked(str(settings.value('bench_cloud_free', 'false')).lower() == 'true')
         f.addRow(self.cloud_free)

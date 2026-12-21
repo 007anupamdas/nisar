@@ -18,8 +18,8 @@ folder's name, else the whole name), into --to:
     CLOUD_INFO_1706.json            the cloud mask's summary, and
     CLOUD_PARAMS_<time>_1706.txt    its settings and what each test found
     TRUTH_CHECK_1706.csv, CROSS_SUMMARY_1706.csv when there
-    CLOUDFREE_TRUTH_RANKING_1706.csv, CLOUDFREE_SUMMARY_1706.csv,
-    CLOUDFREE_CLOUD_PARAMS_<time>_1706.txt ... (FILTERED_ alike)
+    CLOUDMASKED_TRUTH_RANKING_1706.csv, CLOUDMASKED_SUMMARY_1706.csv,
+    CLOUDMASKED_CLOUD_PARAMS_<time>_1706.txt ... (FILTERED_ alike)
                                     Filter points' results, when it ran
 
 Only what a job has is copied. The job folders are not changed. Pictures
@@ -43,13 +43,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-UPLOAD_FILES = ('job_used.json', 'TRUTH_RANKING.csv', 'PERFORMANCE.csv', 'THRESHOLD_TEST.csv', 'CLOUD_INFO.json',
-                'TRUTH_CHECK.csv', 'CROSS_SUMMARY.csv')
-UPLOAD_PATTERNS = ('CLOUD_PARAMS_*.txt',)
+UPLOAD_FILES = ('job_used.json', 'TRUTH_RANKING.csv', 'PERFORMANCE.csv')        # with the log: what is needed
+EXTRA_FILES = ('CLOUD_INFO.json', 'TRUTH_CHECK.csv', 'CROSS_SUMMARY.csv')         # --extras
+UPLOAD_PATTERNS = ('CLOUD_PARAMS_*.txt',)                                          # --extras
 # Filter points' folders (cloud-free / filtered results) and what is taken from them, as
-# CLOUDFREE_TRUTH_RANKING_1706.csv, FILTERED_CROSS_SUMMARY_1706.csv ...
-FILTER_FOLDERS = ('CLOUDFREE', 'FILTERED')
-FILTER_FILES = ('TRUTH_RANKING.csv', 'CROSS_SUMMARY.csv', 'CLOUDFREE_SUMMARY.csv', 'FILTERED_SUMMARY.csv',
+# CLOUDMASKED_TRUTH_RANKING_1706.csv, FILTERED_CROSS_SUMMARY_1706.csv ...
+FILTER_FOLDERS = ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED')   # CLOUDFREE: the earlier name
+FILTER_FILES = ('TRUTH_RANKING.csv', 'CROSS_SUMMARY.csv', 'CLOUDMASKED_SUMMARY.csv', 'CLOUDFREE_SUMMARY.csv',
+                'FILTERED_SUMMARY.csv',
                 'TRUTH_CHECK.csv')
 
 
@@ -84,7 +85,7 @@ def split_log(src: str, dst_stem: str, max_bytes: int) -> List[str]:
     return out
 
 
-def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=FILTER_FOLDERS) -> Dict:
+def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=(), extras: bool = False) -> Dict:
     """The upload files of one job folder into to, named by its job (module docstring)."""
     import automatch_truth as T
     T.restore_names(job_dir)
@@ -110,8 +111,8 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=FILTER_FO
             copied.append(f'automatch_{jid}.log')
         if src.endswith('.joined'):
             os.remove(src)
-    names = [n for n in UPLOAD_FILES if os.path.exists(os.path.join(job_dir, n))]
-    for pat in UPLOAD_PATTERNS:
+    names = [n for n in UPLOAD_FILES + (EXTRA_FILES if extras else ()) if os.path.exists(os.path.join(job_dir, n))]
+    for pat in (UPLOAD_PATTERNS if extras else ()):
         names += sorted(os.path.basename(p) for p in glob.glob(os.path.join(job_dir, pat))
                         if not re.search(rf'_{re.escape(jid)}\.[A-Za-z0-9]+$', p))   # not the renamed copies
     for n in names:
@@ -119,7 +120,10 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=FILTER_FO
         dst = f'{stem}_{jid}{ext}'
         shutil.copyfile(os.path.join(job_dir, n), os.path.join(to, dst))
         copied.append(dst)
-    for sub in (filtered or ()):                 # Filter points' results: prefixed, never taken for the job's own
+    take = set(filtered or ())
+    if 'CLOUDMASKED' in take:
+        take.add('CLOUDFREE')
+    for sub in [x for x in FILTER_FOLDERS if x in take]:                 # Filter points' results: prefixed, never taken for the job's own
         sd = os.path.join(job_dir, sub)
         if not os.path.isdir(sd):
             continue
@@ -133,7 +137,7 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=FILTER_FO
     return {'job': jid, 'folder': job_dir, 'files': copied}
 
 
-def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0, filtered=FILTER_FOLDERS) -> List[Dict]:
+def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0, filtered=(), extras: bool = False) -> List[Dict]:
     """collect_job for one job folder, or every finished job under folder."""
     import automatch_cross as X
     import automatch_truth as T
@@ -147,7 +151,7 @@ def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0, filtere
     rows = []
     for d in found:
         try:
-            r = collect_job(d, to, split_mb, filtered)
+            r = collect_job(d, to, split_mb, filtered, extras)
             rows.append(r)
             print(f"[Collect] job {r['job']}: {', '.join(r['files']) or 'nothing to copy'}", flush=True)
         except OSError as e:
@@ -163,10 +167,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument('--jobs', default='', help='only these jobs, e.g. 1690-1710 (default: every finished one)')
     ap.add_argument('--split-mb', type=float, default=0.0,
                     help='logs larger than this are cut into parts aa, ab, ... (default 0: whole)')
-    ap.add_argument('--filtered', nargs='*', default=list(FILTER_FOLDERS), choices=list(FILTER_FOLDERS),
-                    help="Filter points' results to take: CLOUDFREE, FILTERED, both (default) or none (--filtered)")
+    ap.add_argument('--extras', action='store_true', help='also CLOUD_INFO, CLOUD_PARAMS, TRUTH_CHECK, CROSS_SUMMARY')
+    ap.add_argument('--filtered', nargs='*', default=[], choices=list(FILTER_FOLDERS),
+                    help="also Filter points' results: CLOUDMASKED (and CLOUDFREE, its earlier name), FILTERED "
+                         "(default none)")
     a = ap.parse_args(argv)
-    rows = collect(a.folder, a.to, a.jobs, a.split_mb, a.filtered)
+    rows = collect(a.folder, a.to, a.jobs, a.split_mb, a.filtered, a.extras)
     return 0 if rows else 1
 
 

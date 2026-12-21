@@ -280,8 +280,8 @@ def cloudfree_of(d: str, name: str, opts: Dict, recompute: bool = False) -> Tupl
     the cloud-filtered points) of one job: <job>/CLOUDFREE read back when it
     is there and newer than the job's ranking, else made (cloudfilter)."""
     import automatch_cloudfilter as CF
-    free = os.path.join(d, 'CLOUDFREE')
-    sp, rp, jp = (os.path.join(free, 'CLOUDFREE_SUMMARY.csv'), os.path.join(free, 'TRUTH_RANKING.csv'),
+    free = CF.cloud_dir(d)                   # CLOUDMASKED, or CLOUDFREE from earlier versions
+    sp, rp, jp = (os.path.join(free, os.path.basename(free) + '_SUMMARY.csv'), os.path.join(free, 'TRUTH_RANKING.csv'),
                   os.path.join(d, 'TRUTH_RANKING.csv'))
     row = None
     if (not recompute and os.path.exists(sp) and os.path.exists(rp) and os.path.exists(jp)

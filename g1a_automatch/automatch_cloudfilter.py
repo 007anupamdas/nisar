@@ -18,16 +18,16 @@ whose input-image position lies on a masked class (--classes, default thick
 cloud; grown by --dilate px) is then left out wherever the job's matches
 are read, and the job is scored again, without touching its own files:
 
-    <job>/CLOUDFREE/CLOUD_MASK.tif, CLOUD_QUICKLOOK.png, CLOUD_PARAMS_*.txt
-    <job>/CLOUDFREE/TRUTH_RANKING.csv, TRUTH_BY_DETECTOR_MATCHER.csv,
+    <job>/CLOUDMASKED/CLOUD_MASK.tif, CLOUD_QUICKLOOK.png, CLOUD_PARAMS_*.txt
+    <job>/CLOUDMASKED/TRUTH_RANKING.csv, TRUTH_BY_DETECTOR_MATCHER.csv,
                     TRUTH_MATCH_ACCURACY.csv   (with ground truth)
-    <job>/CLOUDFREE/RIVAL_CROSS_<band>.csv, CROSS_SUMMARY.csv   (the cross-check)
-    <job>/CLOUDFREE/CLOUDFREE_SUMMARY.csv      cloud %, share of matches
+    <job>/CLOUDMASKED/RIVAL_CROSS_<band>.csv, CROSS_SUMMARY.csv   (the cross-check)
+    <job>/CLOUDMASKED/CLOUDMASKED_SUMMARY.csv      cloud %, share of matches
                     rejected, best configuration and RMSE before and after
-    <folder>/CLOUDFREE_ALL.csv                 one row per job (a folder of jobs)
+    <folder>/CLOUDMASKED_ALL.csv                 one row per job (a folder of jobs)
 
 Without ground truth only the cross-check is redone. The mask is kept in
-CLOUDFREE/ and reused while the input and the cloud settings are the same.
+CLOUDMASKED/ (CLOUDFREE/ in earlier versions) and reused while the input and the cloud settings are the same.
 
     python automatch_job.py filter <job folder | folder of jobs> [--no-cloud] [--no-interior]
         [--edge-px 4] (and the options above)
@@ -52,6 +52,19 @@ if HERE not in sys.path:
 import automatch_native  # noqa: F401,E402  (rasterio's C++ runtime before pandas')
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+
+
+# Where Filter points (cloud only) writes: CLOUDMASKED (the points left after masking cloud);
+# CLOUDFREE, its earlier name, is still read
+CLOUD_DIR = 'CLOUDMASKED'
+OLD_CLOUD_DIR = 'CLOUDFREE'
+
+
+def cloud_dir(job_dir: str) -> str:
+    """A job's cloud-masked results folder: CLOUDMASKED, else an earlier CLOUDFREE."""
+    new = os.path.join(job_dir, CLOUD_DIR)
+    old = os.path.join(job_dir, OLD_CLOUD_DIR)
+    return old if (not os.path.isdir(new) and os.path.isdir(old)) else new
 
 
 # What a sensor gets when neither the job nor the command line chose a cloud
@@ -86,7 +99,7 @@ def job_input(job_dir: str, job: Dict) -> str:
 
 def cloud_mask_for(job_dir: str, job: Dict, overrides: Optional[Dict] = None, out: str = '') -> Dict:
     """CLOUD_INFO of the job's input (automatch_cloud.prepare) in
-    <job>/CLOUDFREE/ (or out); raises when the input cannot be read here."""
+    <job>/CLOUDMASKED/ (or out); raises when the input cannot be read here."""
     import automatch_cloud as C
     import automatch_job as J
     inp = job_input(job_dir, job)
@@ -97,7 +110,7 @@ def cloud_mask_for(job_dir: str, job: Dict, overrides: Optional[Dict] = None, ou
         raise ValueError('cloud masking is for raster inputs (NISAR is radar)')
     cfg = dict(J.normalize({k: v for k, v in job.items() if k in J.DEFAULT_JOB}), cloud_mask='on',
                **(overrides or {}))
-    out = out or os.path.join(job_dir, 'CLOUDFREE')
+    out = out or os.path.join(job_dir, CLOUD_DIR)
 
     class _Scene:
         raster_path = inp
@@ -182,7 +195,7 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                cross: Optional[Dict] = None, mask_path: str = '', kinds=('cloud',), out_name: str = '',
                interior_opts: Optional[Dict] = None, interior_mask_path: str = '') -> Dict:
     """Filter one finished job (module docstring): kinds 'cloud' and / or
-    'interior'; into <job>/CLOUDFREE (cloud only) or <job>/FILTERED; its
+    'interior'; into <job>/CLOUDMASKED (cloud only) or <job>/FILTERED; its
     <folder>_SUMMARY row."""
     import automatch_cross as X
     import automatch_rival as R
@@ -192,7 +205,7 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
     T.restore_names(job_dir)
     with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
         job = json.load(f)
-    out_name = out_name or ('CLOUDFREE' if kinds == ('cloud',) else 'FILTERED')
+    out_name = out_name or (CLOUD_DIR if kinds == ('cloud',) else 'FILTERED')
     out = os.path.join(job_dir, out_name)
     os.makedirs(out, exist_ok=True)
     classes = [int(c) for c in (classes or job.get('cloud_mask_classes') or [1])]
@@ -289,9 +302,9 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
 
 def batch(folder: str, jobs: str = '', **kw) -> pd.DataFrame:
     """filter_job for one job folder, or every finished job under folder
-    (CLOUDFREE_ALL.csv / FILTERED_ALL.csv there)."""
+    (CLOUDMASKED_ALL.csv / FILTERED_ALL.csv there)."""
     kinds = tuple(kw.get('kinds') or ('cloud',))
-    all_name = ('CLOUDFREE' if kinds == ('cloud',) else 'FILTERED') + '_ALL.csv'
+    all_name = (CLOUD_DIR if kinds == ('cloud',) else 'FILTERED') + '_ALL.csv'
     import automatch_cross as X
     import automatch_truth as T
     T.restore_names(folder)                  # files renamed _<job> to be copied: the usual names back

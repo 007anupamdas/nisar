@@ -851,7 +851,7 @@ def find_jobs(parent: str, jobs: Optional[set] = None) -> Tuple[List[str], Dict[
     number (the last digits of the name) is in jobs."""
     cands = [parent] + sorted(os.path.join(parent, n) for n in os.listdir(parent)
                               if os.path.isdir(os.path.join(parent, n))
-                              and n not in ('CLOUDFREE', 'rival', '_cache', '_queue'))   # a job's own folders
+                              and n not in ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED', 'rival', '_cache', '_queue'))   # a job's own folders
     found, skipped = [], {}
     for d in cands:
         name = os.path.basename(os.path.normpath(d))
