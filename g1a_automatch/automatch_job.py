@@ -150,7 +150,7 @@ GPU_PEAKS_FILE = os.path.join(os.path.expanduser('~'), '.automatch', 'gpu_peaks.
 
 
 def _gpu_family(detector: str) -> str:
-    d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(detector))
+    d = re.sub(r'[-_](kt\d+(?:p\d+)?|fm1|fsp1).*$', '', str(detector))
     return next((k for k in sorted(GPU_NEED_GB, key=len, reverse=True) if d == k or d.startswith(k + '_')
                  or d.startswith(k + '-')), d)
 
@@ -830,6 +830,7 @@ DEFAULT_JOB: Dict = {
     'cloud_acq_time_utc': '',     # reflectance: acquisition time (UTC) when the metadata has none; '' = metadata
     'cloud_ir_dt_k': 8.0,        # ML: cloud is this much colder than clear sky at 10.8 um (thick: twice that)
     'cloud_ir_split_scale': 1.0,  # ML: x the split-window (10.8 - 12 um) thresholds; higher, less thin cirrus
+    'cloud_ir_snow': True,       # ML: cold, smooth, spectrally clear-ground pixels are snow, not cloud
     'cloud_ir_cold_k': 240.0,    # ML: colder than this at 10.8 um is thick cloud whatever
     'cloud_ir_clear': [],        # ML: earlier thermal scenes of the same ground (clear sky: each pixel's warmest)
     'cloud_swir_k': 4.0,         # HS: cirrus where L1380 / L1250 is this many robust sd above clear
@@ -1770,7 +1771,7 @@ def _config_for(job: Dict, win: int, nf: Optional[int], res: float, out_dir: str
 # Job keys that cannot change what the matcher computes for a sweep point.
 # Settings added after results were saved: in the fingerprint only when changed from these
 # defaults, so earlier results still resume
-_KEY_ONLY_IF_CHANGED = {'cloud_max_share': 0.9}
+_KEY_ONLY_IF_CHANGED = {'cloud_max_share': 0.9, 'cloud_ir_snow': True}
 _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_points_per_chip',
                         'device', 'cloud_device',        # the same results on either GPU: resume across them
                         'save_match_images', 'weights_cache_dir', 'truth_csv', 'truth_radius_m',

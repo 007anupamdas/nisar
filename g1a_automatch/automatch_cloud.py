@@ -100,7 +100,7 @@ TARGET_NM = {'red': 650.0, 'green': 560.0, 'nir': 860.0}
 MAX_OFFSET_NM = 40.0                  # a band further than this from the target does not stand in for it
 CLASS_NAMES = {0: 'clear', 1: 'thick cloud', 2: 'thin cloud', 3: 'cloud shadow'}
 MASK_VERSION = 3                      # 2: confidence threshold, brightness check, quicklook; 3: bright blobs
-IR_TESTS_VERSION = 3                  # ML: 2 band differences against the clear ground; 3 stored BT read (read_bt)
+IR_TESTS_VERSION = 4                  # ML: 2 band differences against the clear ground; 3 stored BT read (read_bt)
 
 
 
@@ -622,7 +622,8 @@ def phys_options(job: Dict, method: str) -> Dict:
     if method == 'ir':
         return {'dt_k': get('cloud_ir_dt_k', P.IR_DEFAULTS['dt_k']),
                 'split_scale': get('cloud_ir_split_scale', P.IR_DEFAULTS['split_scale']),
-                'cold_k': get('cloud_ir_cold_k', P.IR_DEFAULTS['cold_k']), 'min_blob_km2': blob}
+                'cold_k': get('cloud_ir_cold_k', P.IR_DEFAULTS['cold_k']), 'min_blob_km2': blob,
+                'snow': bool(job.get('cloud_ir_snow', True))}
     if method == 'tiraux':
         import automatch_tirauxcloud as T
         if not job.get('cloud_tiraux_checkpoint'):

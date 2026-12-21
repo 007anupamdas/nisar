@@ -523,7 +523,7 @@ _SECONDS_CACHE: Dict[str, Tuple] = {}
 
 def _base_detector(name: str) -> str:
     """A detector's family name (disk for disk_epipolar, keynet for keynet-fm1 ...)."""
-    d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(name))
+    d = re.sub(r'[-_](kt\d+(?:p\d+)?|fm1|fsp1).*$', '', str(name))
     return re.sub(r'^(disk|dog|dedode)_.*$', r'\1', d)
 
 

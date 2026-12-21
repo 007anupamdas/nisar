@@ -1464,6 +1464,12 @@ class FilterDialog(QtWidgets.QDialog):
         self.interior = QtWidgets.QCheckBox('inside featureless areas (water, uniform blobs; their edges kept)')
         self.interior.setChecked(True)
         f.addRow(self.cloud)
+        self.classes = QtWidgets.QComboBox()
+        self.classes.addItems(['as each job set it', 'thick cloud only', 'thick and thin cloud',
+                               'thick, thin cloud and shadow'])
+        self.classes.setToolTip('Which cloud classes leave their matches out')
+        self.cloud.toggled.connect(self.classes.setEnabled)
+        f.addRow('Cloud classes', self.classes)
         f.addRow(self.interior)
         self.edge = QtWidgets.QDoubleSpinBox()
         self.edge.setRange(1, 50)
@@ -1535,6 +1541,8 @@ class FilterDialog(QtWidgets.QDialog):
             a += ['--jobs', self.jobs.text().strip()]
         if not self.cloud.isChecked():
             a.append('--no-cloud')
+        elif self.classes.currentIndex() > 0:
+            a += ['--classes'] + {1: ['1'], 2: ['1', '2'], 3: ['1', '2', '3']}[self.classes.currentIndex()]
         if not self.interior.isChecked():
             a.append('--no-interior')
         if self.share_local.text().strip() and self.share_server.text().strip():

@@ -33,7 +33,7 @@ import pandas as pd
 
 
 def family(det: str) -> str:
-    d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(det))
+    d = re.sub(r'[-_](kt\d+(?:p\d+)?|fm1|fsp1).*$', '', str(det))
     return re.sub(r'^(disk|dog|dedode)_.*$', r'\1', d)
 
 

@@ -2650,6 +2650,14 @@ def test_gui_dialog():
               (['collect', 'V:/ICIGDev/GPUPOC/output', '--to', 'D:/upload', '--jobs', '1690-1710', '--split-mb', '1.8'],
                True))
         cdlg.close()
+        fdlg = w.filter_dialog(run=False)
+        fdlg.folder.setText('V:/ICIGDev/GPUPOC/output')
+        fa0 = fdlg.args()
+        fdlg.classes.setCurrentIndex(1)
+        fa1 = fdlg.args()
+        check('gui: Filter points masks the job\'s own cloud classes, or thick cloud only when chosen',
+              ('--classes' in fa0, fa1[fa1.index('--classes') + 1:fa1.index('--classes') + 2]), (False, ['1']))
+        fdlg.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
               (bool(tcmd) and tcmd[-1].replace('\\', '/').endswith('gcp_train/gcp_train_gui.py'),
@@ -5274,6 +5282,18 @@ def test_ml_cloud_robust(tmp):
            round(info['split_clear_k'], 1), round(info['ice_clear_k'], 1),
            (ccls[rest] == 0).mean() > 0.97, (ccls[thick] == 1).mean() > 0.97),
           (True, True, True, 4.0, 1.5, True, True))
+    # snow: a cold patch (20 K below the ground) whose absorbing bands keep their clear-air deficit and whose
+    # surface is smooth -- snow, not cloud; the thick cloud and the cirrus are still found
+    snowp = (yy - 90) ** 2 + (xx - 25) ** 2 < 12 ** 2
+    sb = bts(ground, good)
+    for u in P.ML_UM:
+        sb[u] = np.where(snowp, ground - 20.0 + good[u], sb[u])
+    scls, sinfo = P.ir_mask(sb, valid, px)
+    ncls, _ = P.ir_mask(sb, valid, px, snow=False)
+    check('phys ML: snow (cold, clear-sky air above it, smooth) stays clear; without the snow test it is cloud; '
+          'thick cloud and cirrus still found',
+          ((scls[snowp] == 0).mean() > 0.95, sinfo['test_snow_pct'] > 2, (ncls[snowp] > 0).mean() > 0.9,
+           (scls[thick] == 1).mean() > 0.97, (scls[cirrus] == 2).mean() > 0.97), (True, True, True, True, True))
     # G1A ML products store brightness temperature in hundredths of a kelvin (job 1701: ~30000 = 300 K);
     # read as scaled radiance (the default) every test fired. Recognised now; nonsense values stop the mask.
     d0 = os.path.join(tmp, 'ml_bt')
@@ -5413,7 +5433,7 @@ def test_cloud_phys(tmp):
     cold = ml(os.path.join(tmp, 'G1A_ML_G_MOUNT.tif'), scene(terrain))
     e1 = ml(os.path.join(tmp, 'G1A_ML_G_EARLY1.tif'), scene(terrain, thick=(yy - 60) ** 2 + (xx - 90) ** 2 < 100))
     e2 = ml(os.path.join(tmp, 'G1A_ML_G_EARLY2.tif'), scene(terrain - 1.0))
-    opts = C.phys_options({}, 'ir')
+    opts = C.phys_options({'cloud_ir_snow': False}, 'ir')        # the clear-sky scenes alone, no snow test
     with contextlib.redirect_stdout(io.StringIO()):
         alone = C.compute_phys(cold, 'ir', os.path.join(tmp, 'phys_m1'), opts, 'ML')
         withc = C.compute_phys(cold, 'ir', os.path.join(tmp, 'phys_m2'), opts, 'ML', clear_paths=[e1, e2])

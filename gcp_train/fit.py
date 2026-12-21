@@ -153,7 +153,7 @@ def src_crs_of(path: str):
 def detector_family(det: str) -> str:
     """disk_epipolar -> disk, imw-sfd2-nn-kt0p2 -> imw-sfd2-nn (as automatch counts detectors)."""
     import re
-    d = re.sub(r'[-_](kt0p2|fm1|fsp1).*$', '', str(det))
+    d = re.sub(r'[-_](kt\d+(?:p\d+)?|fm1|fsp1).*$', '', str(det))
     return re.sub(r'^(disk|dog|dedode)_.*$', r'\1', d)
 
 

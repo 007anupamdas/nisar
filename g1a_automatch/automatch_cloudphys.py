@@ -113,7 +113,9 @@ C2 = 1.4387752e4                                   # hc/k, um K
 # split-window threshold (K) by BT10.8 (K): about Saunders & Kriebel (1988), nadir
 SPLIT_T = [250.0, 260.0, 270.0, 280.0, 290.0, 300.0, 310.0]
 SPLIT_D = [0.45, 0.55, 0.80, 1.10, 1.55, 2.40, 3.50]
-IR_DEFAULTS = {'dt_k': 8.0, 'split_scale': 1.0, 'cold_k': 240.0, 'min_blob_km2': 0.0}
+IR_DEFAULTS = {'dt_k': 8.0, 'split_scale': 1.0, 'cold_k': 240.0, 'min_blob_km2': 0.0, 'snow': True}
+SNOW_KEEP = 0.6       # snow: the absorbing bands keep at least this share of their clear-ground deficit
+SNOW_SMOOTH_K = 1.0   # ... and the 10.8 um field is this smooth (3 x 3 standard deviation)
 SWIR_DEFAULTS = {'k': 4.0, 'bright_sd': 3.0, 'min_blob_km2': 0.0}
 NIGHT_L1250 = 0.05            # below this (99th percentile, after the radiance scale): no sunlight
 
@@ -390,8 +392,8 @@ def _clear_level(x: np.ndarray, warm: np.ndarray, valid: np.ndarray, min_share: 
 
 
 def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: Optional[np.ndarray] = None,
-            dt_k: float = 8.0, split_scale: float = 1.0, cold_k: float = 240.0, min_blob_km2: float = 0.0
-            ) -> Tuple[np.ndarray, Dict]:
+            dt_k: float = 8.0, split_scale: float = 1.0, cold_k: float = 240.0, min_blob_km2: float = 0.0,
+            snow: bool = True) -> Tuple[np.ndarray, Dict]:
     """Classes (0 clear, 1 thick, 2 thin, 255 no data) from brightness
     temperatures {band centre um: BT}; module docstring. Returns (classes,
     the share of the valid pixels each test flags, and the clear-ground
@@ -433,6 +435,7 @@ def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: 
             ice &= d > lv + ICE_MARGIN_K
         tests['ice'] = ice
     high = np.zeros_like(valid)
+    keeps = []                         # per absorbing band: still most of its clear-ground deficit (snow)
     for name, k in (('13.25', k133), ('7.35', k73)):
         if k is None:
             continue
@@ -444,10 +447,22 @@ def ir_mask(bt: Dict[float, np.ndarray], valid: np.ndarray, px_m: float, clear: 
         levels[f'high_{name}_clear_k'] = round(lv, 2)
         if lv < -2.0:                  # the band absorbs: a high cloud top brings it near the window's BT
             high |= d > max(-8.0, HIGH_RECOVER * lv)
+            keeps.append(d < SNOW_KEEP * lv)
     tests['high'] = high & (cold_by > 3.0)
     import cv2
     core = cv2.dilate((tests['cold'] & valid).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
     tests['edges'] = (_local_std(b108, valid) > 1.5) & (cold_by > dt_k / 2.0) & core
+    if snow and keeps:                 # snow: cold, but the air above it is clear-sky air and the surface smooth
+        clear_air = np.logical_and.reduce(keeps)
+        tests['snow'] = (valid & (tests['cold'] | tests['very cold']) & ~tests['high'] & clear_air
+                         & ~tests.get('split', False) & ~tests.get('ice', False)
+                         & (_local_std(b108, valid) <= SNOW_SMOOTH_K))
+        import cv2 as _cv2                 # its rim (where the snow-field edge is not smooth): snow too
+        rim = _cv2.dilate(tests['snow'].astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        tests['snow'] |= (rim & valid & (tests['cold'] | tests['very cold']) & ~tests['high'] & clear_air
+                          & ~tests.get('split', False) & ~tests.get('ice', False))
+        for k in ('cold', 'very cold', 'edges'):
+            tests[k] = tests[k] & ~tests['snow']
     thick = valid & (tests['very cold'] | tests['high'])
     thin = valid & ~thick & (tests['cold'] | tests.get('split', False) | tests.get('ice', False) | tests['edges'])
     cloud = _blobs(thick | thin, px_m, min_blob_km2)

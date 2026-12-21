@@ -1297,6 +1297,15 @@ unless `cloud_min_blob_km2` sets one (0 by default).
     8 K at most), while the window band is colder than clear sky. A band
     with under 2 K of deficit over clear ground is left out.
   - **edges:** a ragged 10.8 µm field next to cold pixels.
+  - **snow** (`cloud_ir_snow`, on): a pixel the cold tests flag counts as
+    snow, not cloud, when the air above it is clear-sky air (the 13.25 and
+    7.35 µm bands keep at least 60 % of their clear-ground deficit to the
+    window band), the split and ice tests are quiet, and the 10.8 µm field
+    is smooth (3 × 3 spread ≤ 1 K); the rim of such a field too.
+    `test_snow_pct` in `CLOUD_PARAMS` says how much. Thick low cloud
+    (fog, stratus) over cold ground looks the same in thermal bands and
+    may be kept as snow; earlier clear scenes (`cloud_ir_clear`) remain the
+    surest fix for cold ground.
   - **Classes:** thick = cold by twice the threshold, very cold, or high;
     thin = the other tests. Blobs smaller than `cloud_min_blob_km2` are
     dropped.
