@@ -10,6 +10,8 @@ For each run folder (a folder with job_used.json; given a parent, e.g. the
 run window's output with auto_top3_agree2/, auto_top5_agree3/, ... or
 fastest/, fast/, ..., every run folder in it):
   - TRUTH_RANKING.csv etc.: every detector + matcher against the truth
+  - KEYPOINT_TEST.png / THRESHOLD_TEST.png (and .csv): a keypoint or threshold
+    test run, drawn now that there is truth
     (automatch_truth.compare; the run's own matches, nothing matched again);
   - each final point set the run made (RIVAL_FINAL_*, its rigid variant,
     RIVAL_BEST_FINAL_*, RIVAL_CONSISTENT_*) scored at the truth points: truth
@@ -141,6 +143,10 @@ def check_run(run: str, truth_csv: str, radius_m: float = 5000.0, refinal: bool 
         keypoint_plot(run)
     except Exception as e:
         print(f'[TruthCheck] {name}: keypoint test plot not drawn ({type(e).__name__}: {e})')
+    try:                                         # a threshold test run without truth: its plot now
+        threshold_plot(run)
+    except Exception as e:
+        print(f'[TruthCheck] {name}: threshold test plot not drawn ({type(e).__name__}: {e})')
     try:
         import automatch_report as RP
         RP.report(run, quiet=True, truth_csv=truth_csv)

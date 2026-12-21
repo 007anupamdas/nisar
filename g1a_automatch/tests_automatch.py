@@ -3081,15 +3081,29 @@ def threshold_test_check(tmp):
     import shutil as _sh
     _sh.copyfile(os.path.join(d, 'TRUTH_RANKING.csv'), os.path.join(tmp, 'kt_logs', 'TRUTH_RANKING_9001.csv'))
     pooled = D.plot_threshold_tests(os.path.join(tmp, 'kt_logs'), os.path.join(tmp, 'kt_logs', 'THRESHOLD_TESTS.png'))
+    # a threshold test run without truth, compared with truth afterwards (truthcheck): its plot drawn then
+    import automatch_truth as _Tt
+    calls = []
+    saved = (_Tt.compare, _Tt.working_crs_of, TC.threshold_plot)
+    _Tt.working_crs_of = lambda run: 'EPSG:32644'
+    _Tt.compare = lambda *a_, **k_: {}
+    TC.threshold_plot = lambda run: calls.append(os.path.basename(run)) or ''
+    try:
+        import contextlib as _cl2
+        import io as _io2
+        with _cl2.redirect_stdout(_io2.StringIO()):
+            TC.check_run(d, os.path.join(d, 'TRUTH_RANKING.csv'))
+    finally:
+        _Tt.compare, _Tt.working_crs_of, TC.threshold_plot = saved
     job, _ = P.job_for('MV', '/d/G1A_MV_x.tif', '/r', '/o', '/t/pts_band4.csv', mode='slow')
     kts = {d_: v.get('api.detect_threshold') for d_, v in job['detector_params'].items() if d_ in P.IMCUI_KEYPOINT}
     check('threshold test: THRESHOLD_TEST.png, the best keypoint threshold per imcui method from the truth (dense '
           'ones left out; one the threshold does not change: no effect, not a best); pooled THRESHOLD_TESTS.png; '
-          'a preset job runs each at the one measured threshold 0.2, SMNN at 0.9 only',
+          'drawn too when a run is compared with truth afterwards (truthcheck); a preset job runs each at the one measured threshold 0.2, SMNN at 0.9 only',
           (os.path.exists(png), best, flat, bk['imw-ripe-nn'], TC._kt_of('imw-alike-nn-kt0p05-fsp1'),
-           set(map(tuple, kts.values())), job['smnn_thresholds'], os.path.basename(pooled)),
+           set(map(tuple, kts.values())), job['smnn_thresholds'], os.path.basename(pooled), calls),
           (True, {'imw-aliked-lg': 0.2, 'imw-sfd2-nn': 0.1}, ['imw-ripe-nn'], 0.2, ('imw-alike-nn-fsp1', 0.05),
-           {(0.2,)}, [0.9], 'THRESHOLD_TESTS.png'))
+           {(0.2,)}, [0.9], 'THRESHOLD_TESTS.png', ['kt_test']))
 
 
 def speed_groups_check(tmp):
