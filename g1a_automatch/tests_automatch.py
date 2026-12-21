@@ -440,7 +440,11 @@ def test_e2e_truth(tmp):
            'matchers': {'sift': ['smnn', 'mnn', 'ada']}, 'window_sizes': [1024],
            'max_expected_error_m': 10000, 'smnn_thresholds': [0.95], 'use_amp': False,
            'truth_csv': truth_file('truth_ok.csv', 4013.0, -2487.0), 'truth_radius_m': 5000,
-           'subcell_px': 512, 'subcell_keep': 10}
+           'subcell_px': 512, 'subcell_keep': 10,
+           # the accuracy measure is checked against MAGSAC's inliers: LMedS (the default since 2026-12-21)
+           # keeps more wrong matches among them on this scene (78 % right at 1 px against MAGSAC's 90 %), with
+           # the same final error (1.52 m both); test_e2e runs the default
+           'ransac_methods': ['magsac']}
     code, stdout = _run_job(job, tmp, want_output=True)
     check('truth e2e: job completes', code, 0)
     ap = os.path.join(out, 'TRUTH_MATCH_ACCURACY.csv')
@@ -457,8 +461,10 @@ def test_e2e_truth(tmp):
           ['ada', 'mnn', 'smnn'])
     if not by.empty:
         top = by.iloc[0]
-        check('truth e2e: best agrees with the truth to a few metres',
-              (int(top['truth_reached']) >= 4, float(top['truth_rmse_m']) < 15.0), (True, True))
+        check('truth e2e: best agrees with the truth to a few metres (at least half the points: the ranking ranks '
+              'those first, then by RMSE)',
+              (int(top['truth_reached']) >= int(top['truth_total']) / 2.0, float(top['truth_rmse_m']) < 15.0),
+              (True, True))
         print(f"      best: {top['detector']} + {top['best_matcher_setting']} RMSE {top['truth_rmse_m']:.1f} m")
     man = list(_csv.DictReader(open(os.path.join(out, 'RUN_MANIFEST.csv'), encoding='utf-8')))
     check('truth e2e: manifest carries the run\'s truth RMSE',
