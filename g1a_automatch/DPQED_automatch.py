@@ -2635,7 +2635,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         # two rows, so no button ends up past the window's edge: the job, then the tools on finished results
         job_tools = (('Load job…', self.load_job_dialog), ('Save job…', self.save_job_dialog),
                      ('Preflight', self.preflight), ('Run', self.run_job), ('Queue run', self.queue_run),
-                     ('Stop', self.stop), ('Open output', self.open_output), ('Pack for server…', self.pack_dialog))
+                     ('Stop', self.stop), ('Open output', self.open_output), ('Pack for server…', self.pack_dialog),
+                     ('Collect for upload…', self.collect_dialog))
         analysis = (('Benchmark & cross-check…', self.bench_dialog), ('Finish a job…', self.finish_dialog),
                     ('Report…', self.report_dialog), ('Filter points…', self.filter_dialog),
                     ('Compare with truth…', self.truthcheck_dialog), ('Targeting…', self.target_dialog),
@@ -2659,7 +2660,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             if title:
                 btns.addStretch(1)
             bl.addLayout(btns)
-        menu.addAction('Collect files for upload…', self.collect_dialog)    # the menu only: the rows are full
+        menu.addAction('Collect files for upload…', self.collect_dialog)    # also a button (Collect for upload…)
         self.btn_stop.setEnabled(False)
         self.lbl_status = QtWidgets.QLabel('Ready.')
         bl.addWidget(self.lbl_status)
