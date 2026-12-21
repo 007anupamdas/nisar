@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band3_points,cross_band3_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1705,cloud,1,2,ML,37.39,15.81,infrared tests,V:/ICIGDev/GPUPOC/output\output1705\CLOUDFREE\cloud\CLOUD_MASK.tif,0.1581,True,103,3567.7,34.84,2451473,34.84,band3 imw-rdd-nn + internal lmeds1170 win1024_nfauto,2547.6,3/4,band3 imw-sfd2-nn-kt0p2 + internal magsac1170 win1024_nfauto,1828.7,3/4,True
