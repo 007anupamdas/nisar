@@ -1,0 +1,540 @@
+{
+  "input_path": "/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/268670485411/input/G1A_HV_G_24NOV2026_261124085530_26112403_SPLC00GTD_6_1.tif",
+  "channels": [
+    "band50"
+  ],
+  "auto_bands": 0,
+  "auto_bands_range": [],
+  "stretch_percentiles": [
+    1.0,
+    98.0
+  ],
+  "stretch_mode": "percentile",
+  "window_prep": "auto",
+  "cloud_mask": "none",
+  "cloud_method_MV": "omnicloudmask",
+  "cloud_method_HV": "auto",
+  "cloud_method_HS": "auto",
+  "cloud_method_ML": "auto",
+  "cloud_destripe": "rows",
+  "cloud_destripe_window": 31,
+  "cloud_method": "auto",
+  "radiance_scale": 0.001,
+  "radiance_unit": "W/cm2/sr/um",
+  "cloud_vis_bright_sd": 3.0,
+  "cloud_vis_white": 0.25,
+  "cloud_vis_clear_factor": 1.3,
+  "cloud_vis_clear": [],
+  "cloud_from_method": "auto",
+  "cloud_tiraux_checkpoint": "/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/268670485411/extra/cloud_tiraux_checkpoint/current.pt",
+  "cloud_tiraux_arch": "SegFormer",
+  "cloud_tiraux_mode": "ols",
+  "cloud_tiraux_classes": 2,
+  "cloud_tiraux_px_m": 0.0,
+  "cloud_tiraux_norm": [
+    0.0,
+    72.0
+  ],
+  "cloud_tiraux_threshold": 0.5,
+  "cloud_spectf_weights": "/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/268670485411/extra/cloud_spectf_weights/current.pt",
+  "cloud_spectf_vnir": "",
+  "cloud_spectf_threshold": 0.51,
+  "cloud_spectf_max_bands": 300,
+  "cloud_sun_zenith_deg": 0.0,
+  "cloud_acq_time_utc": "",
+  "cloud_ir_dt_k": 8.0,
+  "cloud_ir_split_scale": 1.0,
+  "cloud_ir_cold_k": 240.0,
+  "cloud_ir_clear": [],
+  "cloud_swir_k": 4.0,
+  "cloud_swir_bright_sd": 3.0,
+  "cloud_band_choice": "spec",
+  "cloud_bands": [
+    "5",
+    "4",
+    "6"
+  ],
+  "cloud_mask_classes": [
+    1
+  ],
+  "cloud_refine": true,
+  "cloud_bright_pct": 90.0,
+  "cloud_min_blob_km2": 0.0,
+  "cloud_shadow_near_km": 10.0,
+  "cloud_min_confidence": 0.85,
+  "cloud_dilate_px": 2,
+  "cloud_mask_from": "",
+  "cloud_from_margin_px": 10,
+  "cloud_model_dir": "",
+  "cloud_device": "",
+  "cloud_test_confidences": [],
+  "cloud_sweep_conf": "0.6-0.99:0.1",
+  "cloud_sweep_bright": "60-90:5",
+  "cloud_sweep_blob_km2": [
+    0.0,
+    0.25,
+    1.0
+  ],
+  "cloud_sweep_shadow_km": [
+    5.0,
+    10.0,
+    20.0
+  ],
+  "cloud_sweep_crisp": 6,
+  "cloud_sweep_reference": [],
+  "cloud_sweep_images": [],
+  "cloud_sweep_pngs": "grid",
+  "cloud_sweep_ir_dt": "4-12:2",
+  "cloud_sweep_ir_split": [
+    0.75,
+    1.0,
+    1.5
+  ],
+  "cloud_sweep_swir_k": "2-6:1",
+  "cloud_sweep_swir_bright": "2-5:1",
+  "cloud_sweep_vis_bright": "2-5:1",
+  "cloud_sweep_vis_white": [
+    0.15,
+    0.25,
+    0.35
+  ],
+  "cloud_sweep_method": "auto",
+  "cloud_sweep_tiraux_threshold": "0.3-0.7:0.2",
+  "cloud_sweep_csmask": false,
+  "cloud_sweep_spectf_threshold": "0.3-0.7:0.1",
+  "cloud_sweep_spectf_vnir": [],
+  "reference_dir": "/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/268670485411/reference/L8Ref_G1A",
+  "reference_label": "",
+  "reference_mode": "auto",
+  "reference_band": 1,
+  "reference_band_map": {},
+  "reference_fill_values": [
+    0.0,
+    3.0
+  ],
+  "reference_scale": 1.0,
+  "output_dir": "/maintenance/ICIGDev/GPUPOC/output/output1718",
+  "temp_dir": "/maintenance/ICIGDev/GPUPOC/output/output1718/_cache/input_G1A_HV_G_24NOV2026_261124085530_26112403_SPLC00GTD_6_1",
+  "temp_per_product": true,
+  "resume": true,
+  "detectors": [
+    "sift",
+    "disk",
+    "dedode",
+    "keynet",
+    "dog",
+    "gftt",
+    "hessian",
+    "loftr",
+    "imw-sp-lg",
+    "imw-aliked-lg",
+    "imw-rord-nn",
+    "imw-d2net-nn",
+    "imw-alike-nn",
+    "imw-sfd2-nn",
+    "imw-rdd-nn",
+    "imw-liftfeat-nn",
+    "imw-ripe-nn",
+    "imw-darkfeat-nn",
+    "imw-lanet-nn",
+    "imw-minima-loftr",
+    "imw-minima-roma",
+    "imw-xoftr",
+    "imw-gim-roma",
+    "imw-eloftr",
+    "imw-aspanformer",
+    "imw-topicfm",
+    "imw-roma",
+    "imw-dkm",
+    "imw-xfeat-lg",
+    "imw-xfeat-dense"
+  ],
+  "matchers": {
+    "sift": [
+      "smnn",
+      "lgm",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "disk": [
+      "smnn",
+      "lgm",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "dedode": [
+      "smnn",
+      "lgm",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "keynet": [
+      "smnn",
+      "lgm",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "dog": [
+      "smnn",
+      "lgm",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "gftt": [
+      "smnn",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "hessian": [
+      "smnn",
+      "ada",
+      "mnn",
+      "snn",
+      "nn",
+      "fginn"
+    ],
+    "loftr": [
+      "loftr_internal"
+    ],
+    "imw-sp-lg": [
+      "internal"
+    ],
+    "imw-aliked-lg": [
+      "internal"
+    ],
+    "imw-rord-nn": [
+      "internal"
+    ],
+    "imw-d2net-nn": [
+      "internal"
+    ],
+    "imw-alike-nn": [
+      "internal"
+    ],
+    "imw-sfd2-nn": [
+      "internal"
+    ],
+    "imw-rdd-nn": [
+      "internal"
+    ],
+    "imw-liftfeat-nn": [
+      "internal"
+    ],
+    "imw-ripe-nn": [
+      "internal"
+    ],
+    "imw-darkfeat-nn": [
+      "internal"
+    ],
+    "imw-lanet-nn": [
+      "internal"
+    ],
+    "imw-minima-loftr": [
+      "internal"
+    ],
+    "imw-minima-roma": [
+      "internal"
+    ],
+    "imw-xoftr": [
+      "internal"
+    ],
+    "imw-gim-roma": [
+      "internal"
+    ],
+    "imw-eloftr": [
+      "internal"
+    ],
+    "imw-aspanformer": [
+      "internal"
+    ],
+    "imw-topicfm": [
+      "internal"
+    ],
+    "imw-roma": [
+      "internal"
+    ],
+    "imw-dkm": [
+      "internal"
+    ],
+    "imw-xfeat-lg": [
+      "internal"
+    ],
+    "imw-xfeat-dense": [
+      "internal"
+    ]
+  },
+  "detector_params": {
+    "disk": {
+      "checkpoint": [
+        "depth",
+        "epipolar"
+      ],
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "dedode": {
+      "detector_weights": [
+        "L-upright"
+      ],
+      "descriptor_weights": [
+        "B-upright"
+      ],
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "aliked": {
+      "model_name": [
+        "aliked-t16",
+        "aliked-n16",
+        "aliked-n16rot",
+        "aliked-n32"
+      ]
+    },
+    "loftr": {
+      "pretrained": [
+        "outdoor",
+        "indoor",
+        "indoor_new"
+      ]
+    },
+    "sift": {
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "keynet": {
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "dog": {
+      "descriptor": [
+        "hardnet",
+        "hardnet8",
+        "sosnet",
+        "hynet",
+        "tfeat"
+      ],
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "gftt": {
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "hessian": {
+      "fginn.mutual": [
+        true
+      ]
+    },
+    "imw-sp-lg": {
+      "api.detect_threshold": [
+        0.015,
+        0.05,
+        0.1,
+        0.2,
+        0.3
+      ]
+    },
+    "imw-aliked-lg": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-sp-sg": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-sp-nn": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-r2d2-nn": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-rord-nn": {
+      "api.detect_threshold": [
+        0.2
+      ],
+      "feature.multiscale": [
+        true,
+        false
+      ]
+    },
+    "imw-d2net-nn": {
+      "api.detect_threshold": [
+        0.2
+      ],
+      "feature.multiscale": [
+        true,
+        false
+      ]
+    },
+    "imw-alike-nn": {
+      "api.detect_threshold": [
+        0.2
+      ],
+      "feature.multiscale": [
+        true,
+        false
+      ],
+      "feature.sub_pixel": [
+        true,
+        false
+      ]
+    },
+    "imw-sfd2-nn": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-rdd-nn": {
+      "api.detect_threshold": [
+        0.015,
+        0.05,
+        0.1,
+        0.2,
+        0.3
+      ]
+    },
+    "imw-liftfeat-nn": {
+      "api.detect_threshold": [
+        0.015,
+        0.05,
+        0.1,
+        0.2,
+        0.3
+      ]
+    },
+    "imw-ripe-nn": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-darkfeat-nn": {
+      "api.detect_threshold": [
+        0.2
+      ]
+    },
+    "imw-lanet-nn": {
+      "api.detect_threshold": [
+        0.015,
+        0.05,
+        0.1,
+        0.2,
+        0.3
+      ]
+    }
+  },
+  "keypoint_test_per_mp": 0,
+  "lightglue_weights": {},
+  "smnn_thresholds": [
+    0.9
+  ],
+  "weights_cache_dir": "/maintenance/ICIGDev/GPUPOC/input/dqe/imw_runtime/imw_cache",
+  "window_sizes": [
+    512
+  ],
+  "num_features": [
+    null
+  ],
+  "keypoint_density": 10000,
+  "max_num_features": 40000,
+  "gpu_window_px": 0,
+  "target_resolution": null,
+  "max_expected_error_m": 11000.0,
+  "max_error_from_truth": true,
+  "channels_from_truth": true,
+  "coarse_method": "auto",
+  "coarse_resolution_m": 60.0,
+  "initial_offset_m": null,
+  "search_margin_m": 1500.0,
+  "coarse_local": false,
+  "coarse_cell_km": 0.0,
+  "coarse_shared": true,
+  "coarse_detectors": [],
+  "ransac_methods": [
+    "magsac",
+    "lmeds"
+  ],
+  "ransac_thresholds_px": [
+    1.0
+  ],
+  "ransac_thresholds_m": [],
+  "ransac_confidences": [
+    0.99
+  ],
+  "subcell_px": [],
+  "subcell_keep": 10,
+  "consensus_tolerance_px": 100.0,
+  "consensus_tolerance_m": null,
+  "consensus_mode_bin_px": 0.5,
+  "min_inliers_per_chip": 6,
+  "min_surviving_chips": 1,
+  "consensus_model": "surface",
+  "consensus_surface": "auto",
+  "manual_gcp_csv": "",
+  "truth_csv": "/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/268670485411/truth/268670485411_rival_band50.csv",
+  "truth_radius_m": 5000.0,
+  "cross_top_n": 5,
+  "cross_min_agree": 3,
+  "cross_cell_km": 5.0,
+  "cross_keep_per_cell": 3,
+  "cross_max_points": 48,
+  "cross_cell_px": [
+    96
+  ],
+  "final_points": 48,
+  "interior_filter": true,
+  "interior_edge_px": 4.0,
+  "interior_skip_share": 0.9,
+  "rival_max_points_per_chip": 200,
+  "device": "cuda:1",
+  "use_amp": true,
+  "min_valid_fraction": 0.3,
+  "min_area_km2": 50.0,
+  "min_gpu_free_gb": 1.5,
+  "save_match_images": false,
+  "nisar_band": "auto",
+  "nisar_frequency": "A",
+  "debug": false,
+  "_shard": 1,
+  "_queue": "/maintenance/ICIGDev/GPUPOC/output/output1718/_queue/20261221_104207_1105716",
+  "_channel_rasters": {
+    "band50": [
+      "/maintenance/ICIGDev/GPUPOC/output/output1718/_cache/input_G1A_HV_G_24NOV2026_261124085530_26112403_SPLC00GTD_6_1/G1A_HV_G_24NOV2026_261124085530_26112403_SPLC00GTD_6_1/raster/bands/band50.tif",
+      1
+    ]
+  },
+  "_window_prep": "none",
+  "_gpu_mem": {
+    "0": 15.9921875,
+    "1": 19.990234375
+  }
+}
