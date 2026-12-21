@@ -17,7 +17,10 @@ folder's name, else the whole name), into --to:
     THRESHOLD_TEST_1706.csv         a threshold test's numbers
     CLOUD_INFO_1706.json            the cloud mask's summary, and
     CLOUD_PARAMS_<time>_1706.txt    its settings and what each test found
-    TRUTH_CHECK_1706.csv, CROSS_SUMMARY_1706.csv, KEYPOINT_TEST... when there
+    TRUTH_CHECK_1706.csv, CROSS_SUMMARY_1706.csv when there
+    CLOUDFREE_TRUTH_RANKING_1706.csv, CLOUDFREE_SUMMARY_1706.csv,
+    CLOUDFREE_CLOUD_PARAMS_<time>_1706.txt ... (FILTERED_ alike)
+                                    Filter points' results, when it ran
 
 Only what a job has is copied. The job folders are not changed. Pictures
 (PNG) are left out; they are drawn again from these files.
@@ -43,6 +46,11 @@ if HERE not in sys.path:
 UPLOAD_FILES = ('job_used.json', 'TRUTH_RANKING.csv', 'PERFORMANCE.csv', 'THRESHOLD_TEST.csv', 'CLOUD_INFO.json',
                 'TRUTH_CHECK.csv', 'CROSS_SUMMARY.csv')
 UPLOAD_PATTERNS = ('CLOUD_PARAMS_*.txt',)
+# Filter points' folders (cloud-free / filtered results) and what is taken from them, as
+# CLOUDFREE_TRUTH_RANKING_1706.csv, FILTERED_CROSS_SUMMARY_1706.csv ...
+FILTER_FOLDERS = ('CLOUDFREE', 'FILTERED')
+FILTER_FILES = ('TRUTH_RANKING.csv', 'CROSS_SUMMARY.csv', 'CLOUDFREE_SUMMARY.csv', 'FILTERED_SUMMARY.csv',
+                'TRUTH_CHECK.csv')
 
 
 def job_id(job_dir: str) -> str:
@@ -111,6 +119,17 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0) -> Dict:
         dst = f'{stem}_{jid}{ext}'
         shutil.copyfile(os.path.join(job_dir, n), os.path.join(to, dst))
         copied.append(dst)
+    for sub in FILTER_FOLDERS:                   # Filter points' results: prefixed, never taken for the job's own
+        sd = os.path.join(job_dir, sub)
+        if not os.path.isdir(sd):
+            continue
+        names = [n for n in FILTER_FILES if os.path.exists(os.path.join(sd, n))]
+        names += sorted(os.path.basename(p) for p in glob.glob(os.path.join(sd, 'CLOUD_PARAMS_*.txt')))
+        for n in names:
+            stem, ext = os.path.splitext(n)
+            dst = f'{sub}_{stem}_{jid}{ext}' if not stem.startswith(sub) else f'{stem}_{jid}{ext}'
+            shutil.copyfile(os.path.join(sd, n), os.path.join(to, dst))
+            copied.append(dst)
     return {'job': jid, 'folder': job_dir, 'files': copied}
 
 

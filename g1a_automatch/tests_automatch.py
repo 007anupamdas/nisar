@@ -3132,6 +3132,9 @@ def renamed_log_check(tmp):
     _pd.DataFrame([{'rank': 1}]).to_csv(os.path.join(nj, 'TRUTH_RANKING.csv'), index=False)
     _pd.DataFrame([{'detector': 'disk'}]).to_csv(os.path.join(nj, 'PERFORMANCE.csv'), index=False)
     open(os.path.join(nj, 'CLOUD_PARAMS_20261220_010101.txt'), 'w').write('x\n')
+    os.makedirs(os.path.join(nj, 'CLOUDFREE'), exist_ok=True)
+    _pd.DataFrame([{'rank': 1}]).to_csv(os.path.join(nj, 'CLOUDFREE', 'TRUTH_RANKING.csv'), index=False)
+    _pd.DataFrame([{'job': 'x'}]).to_csv(os.path.join(nj, 'CLOUDFREE', 'CLOUDFREE_SUMMARY.csv'), index=False)
     before = sorted(os.listdir(nj))
     dest = os.path.join(tmp, 'collected')
     with _cl.redirect_stdout(_io.StringIO()):
@@ -3148,8 +3151,8 @@ def renamed_log_check(tmp):
           (['output1710'], 'finished', ['CLOUD_PARAMS_20261219_073035.txt', 'RUN_MANIFEST.csv', 'TRUTH_RANKING.csv',
                                         'automatch.log', 'job_used.json'], True,
            ['automatch_1690.log', 'automatch_1691.log', 'job_used_1690.json', 'job_used_1691.json'],
-           ['CLOUD_PARAMS_20261220_010101_1720.txt', 'PERFORMANCE_1720.csv', 'TRUTH_RANKING_1720.csv',
-            'automatch_1720.log', 'job_used_1720.json'], True, ['automatch_1720aa.log', 'automatch_1720ab.log'],
+           ['CLOUDFREE_SUMMARY_1720.csv', 'CLOUDFREE_TRUTH_RANKING_1720.csv', 'CLOUD_PARAMS_20261220_010101_1720.txt',
+            'PERFORMANCE_1720.csv', 'TRUTH_RANKING_1720.csv', 'automatch_1720.log', 'job_used_1720.json'], True, ['automatch_1720aa.log', 'automatch_1720ab.log'],
            '1720'))
     parts = os.path.join(tmp, 'renamed_logs', 'parts_only')
     os.makedirs(parts, exist_ok=True)
