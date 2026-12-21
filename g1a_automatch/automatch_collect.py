@@ -84,7 +84,7 @@ def split_log(src: str, dst_stem: str, max_bytes: int) -> List[str]:
     return out
 
 
-def collect_job(job_dir: str, to: str, split_mb: float = 0.0) -> Dict:
+def collect_job(job_dir: str, to: str, split_mb: float = 0.0, filtered=FILTER_FOLDERS) -> Dict:
     """The upload files of one job folder into to, named by its job (module docstring)."""
     import automatch_truth as T
     T.restore_names(job_dir)
@@ -119,7 +119,7 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0) -> Dict:
         dst = f'{stem}_{jid}{ext}'
         shutil.copyfile(os.path.join(job_dir, n), os.path.join(to, dst))
         copied.append(dst)
-    for sub in FILTER_FOLDERS:                   # Filter points' results: prefixed, never taken for the job's own
+    for sub in (filtered or ()):                 # Filter points' results: prefixed, never taken for the job's own
         sd = os.path.join(job_dir, sub)
         if not os.path.isdir(sd):
             continue
@@ -133,7 +133,7 @@ def collect_job(job_dir: str, to: str, split_mb: float = 0.0) -> Dict:
     return {'job': jid, 'folder': job_dir, 'files': copied}
 
 
-def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0) -> List[Dict]:
+def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0, filtered=FILTER_FOLDERS) -> List[Dict]:
     """collect_job for one job folder, or every finished job under folder."""
     import automatch_cross as X
     import automatch_truth as T
@@ -147,7 +147,7 @@ def collect(folder: str, to: str, jobs: str = '', split_mb: float = 0.0) -> List
     rows = []
     for d in found:
         try:
-            r = collect_job(d, to, split_mb)
+            r = collect_job(d, to, split_mb, filtered)
             rows.append(r)
             print(f"[Collect] job {r['job']}: {', '.join(r['files']) or 'nothing to copy'}", flush=True)
         except OSError as e:
@@ -163,8 +163,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument('--jobs', default='', help='only these jobs, e.g. 1690-1710 (default: every finished one)')
     ap.add_argument('--split-mb', type=float, default=0.0,
                     help='logs larger than this are cut into parts aa, ab, ... (default 0: whole)')
+    ap.add_argument('--filtered', nargs='*', default=list(FILTER_FOLDERS), choices=list(FILTER_FOLDERS),
+                    help="Filter points' results to take: CLOUDFREE, FILTERED, both (default) or none (--filtered)")
     a = ap.parse_args(argv)
-    rows = collect(a.folder, a.to, a.jobs, a.split_mb)
+    rows = collect(a.folder, a.to, a.jobs, a.split_mb, a.filtered)
     return 0 if rows else 1
 
 

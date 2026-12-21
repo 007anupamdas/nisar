@@ -2645,9 +2645,12 @@ def test_gui_dialog():
         cdlg.jobs.setText('1690-1710')
         cdlg.to.setText('D:/upload')
         cdlg.split.setValue(1.8)
+        cdlg.take['CLOUDFREE'].setChecked(True)
+        cdlg.take['FILTERED'].setChecked(False)
         check('gui: Tools -> Collect files for upload: the job folders, the jobs, where to, the log split size',
               (cdlg.args(), any(a.text() == 'Collect files for upload…' for a in w.menuBar().actions()[0].menu().actions())),
-              (['collect', 'V:/ICIGDev/GPUPOC/output', '--to', 'D:/upload', '--jobs', '1690-1710', '--split-mb', '1.8'],
+              (['collect', 'V:/ICIGDev/GPUPOC/output', '--to', 'D:/upload', '--jobs', '1690-1710', '--split-mb', '1.8',
+                '--filtered', 'CLOUDFREE'],
                True))
         cdlg.close()
         fdlg = w.filter_dialog(run=False)

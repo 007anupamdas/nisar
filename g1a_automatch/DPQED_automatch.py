@@ -1410,6 +1410,16 @@ class CollectDialog(QtWidgets.QDialog):
         self.split.setValue(float(settings.value('collect_split', 0.0) or 0.0))
         self.split.setToolTip('Logs larger than this are cut into parts aa, ab, ... at line ends (0: whole)')
         f.addRow('Split logs over', self.split)
+        hf = QtWidgets.QHBoxLayout()
+        self.take = {}
+        for sub in ('CLOUDFREE', 'FILTERED'):
+            cb = QtWidgets.QCheckBox(sub)
+            cb.setChecked(str(settings.value(f'collect_{sub}', 'true')).lower() == 'true')
+            cb.setToolTip(f"Filter points' results in <job>/{sub}/, as {sub}_TRUTH_RANKING_<job>.csv ...")
+            self.take[sub] = cb
+            hf.addWidget(cb)
+        hf.addStretch(1)
+        f.addRow('Also Filter points\' results', hf)
         bb = _DBB(BTN_OK | BTN_CANCEL)
         bb.button(BTN_OK).setText('Collect')
         bb.accepted.connect(self._accept)
@@ -1422,6 +1432,7 @@ class CollectDialog(QtWidgets.QDialog):
             a += ['--jobs', self.jobs.text().strip()]
         if self.split.value() > 0:
             a += ['--split-mb', f'{self.split.value():g}']
+        a += ['--filtered'] + [k for k, cb in self.take.items() if cb.isChecked()]
         return a
 
     def _accept(self):
@@ -1430,7 +1441,9 @@ class CollectDialog(QtWidgets.QDialog):
                                                            'the folder to copy to.')
             return
         for k, v in (('collect_folder', self.folder.text().strip()), ('collect_jobs', self.jobs.text().strip()),
-                     ('collect_to', self.to.text().strip()), ('collect_split', self.split.value())):
+                     ('collect_to', self.to.text().strip()), ('collect_split', self.split.value()),
+                     ('collect_CLOUDFREE', self.take['CLOUDFREE'].isChecked()),
+                     ('collect_FILTERED', self.take['FILTERED'].isChecked())):
             self.settings.setValue(k, v)
         self.accept()
 
