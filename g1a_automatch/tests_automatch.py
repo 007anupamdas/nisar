@@ -2016,7 +2016,7 @@ def test_gui_cloud():
         check('gui: the analysis tools in their own row and in the Tools menu; the version in the title',
               (w.btn_cloud_sweep.parentWidget() is not None, tools, G.AUTOMATCH_VERSION in w.windowTitle()),
               (True, ['Benchmark & cross-check…', 'Finish a job…', 'Report…', 'Filter points…', 'Compare with truth…', 'Targeting…', 'Train matchers…', 'Cloud mask test…',
-                      'Cloud sweep…'], True))
+                      'Cloud sweep…', 'Collect files for upload…'], True))
         w.in_path.setText(img)
         w.cloud_conf.setValue(0.8)
         w.cloud_bands.setText('band3, band2, band6')
