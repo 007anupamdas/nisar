@@ -600,12 +600,14 @@ def plot_fast_top(table, png: str, max_spw: float = 1.0, top: int = 15, min_reac
         for sp in ('top', 'right', 'bottom'):
             ax.spines[sp].set_visible(False)
         ax.set_xlabel('error against truth (median over the jobs, m)', fontsize=9, color=MUTED)
-        ax.set_title(f'{s}: the {len(g)} most accurate under {max_spw:g} s per window, {n_jobs} jobs '
-                     f'({n_slow} slower methods left out)', loc='left', fontsize=12, fontweight='bold', color=INK)
+        ax.set_title((f'{s}: the {len(g)} most accurate under {max_spw:g} s per window, {n_jobs} jobs '
+                      f'({n_slow} slower methods left out)') if max_spw < 1e6 else
+                     f'{s}: the {len(g)} most accurate, {n_jobs} jobs', loc='left', fontsize=12, fontweight='bold',
+                     color=INK)
     from matplotlib.patches import Patch
-    h = [Patch(color=c, label=lab) for lab, c in SPEED_CLASSES[1][:2]]
+    h = [Patch(color=c, label=lab) for lab, c in SPEED_CLASSES[1][:(2 if max_spw <= 2 else 3)]]
     H = fig.get_figheight()
-    fig.legend(handles=h, loc='upper left', bbox_to_anchor=(0.01, 1 - 0.55 / H), ncol=2, frameon=False, fontsize=9,
+    fig.legend(handles=h, loc='upper left', bbox_to_anchor=(0.01, 1 - 0.55 / H), ncol=3, frameon=False, fontsize=9,
                title='colour: time per window', title_fontsize=8.5, alignment='left')
     fig.text(0.01, 1 - 0.1 / H, title or f'Top methods by accuracy, only those under {max_spw:g} s per window',
              ha='left', va='top', fontsize=14, fontweight='bold', color=INK)
@@ -888,6 +890,9 @@ def main(argv=None) -> int:
     plot_detector_time(table, os.path.join(out, 'DETECTOR_TIME.png'), a.log_dir,
                        note=f"{jobs['job'].nunique()} job(s) with truth.")
     plot_threshold_tests(a.log_dir, os.path.join(out, 'THRESHOLD_TESTS.png'))
+    plot_fast_top(table, os.path.join(out, 'TOP_RANKERS.png'), max_spw=1e9, top=15,
+                  title='Top methods per sensor: accuracy first, then speed (every method, whatever its time)',
+                  note=f"{jobs['job'].nunique()} job(s) with truth.")
     print(f"{jobs['job'].nunique()} job(s) with truth -> {top_png}, {lines_png}, {ta_png}")
     sel, since = recent_jobs(jobs, a.after_job)
     if sel:
