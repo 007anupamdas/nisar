@@ -873,8 +873,8 @@ def main(argv=None) -> int:
     ap.add_argument('--after-job', type=int, default=400,
                     help='also a plot of only the server jobs above this number and the workstation runs that '
                          'started after the first of them (default 400)')
-    ap.add_argument('--last', type=int, default=50,
-                    help='TOP_RANKERS.png uses only the last N server jobs with truth (default 50; 0 = all)')
+    ap.add_argument('--min-job', type=int, default=1000,
+                    help='TOP_RANKERS.png uses only the server jobs with truth above this number (default 1000)')
     a = ap.parse_args(argv)
     out = a.out or a.log_dir
     os.makedirs(out, exist_ok=True)
@@ -894,12 +894,12 @@ def main(argv=None) -> int:
     plot_threshold_tests(a.log_dir, os.path.join(out, 'THRESHOLD_TESTS.png'))
     srv = sorted({j for j in table['job'] if not is_workstation(j) and str(j).split('_')[0].isdigit()},
                  key=lambda j: int(str(j).split('_')[0]))
-    last = srv[-a.last:] if a.last > 0 else srv
+    last = [j for j in srv if int(str(j).split('_')[0]) > a.min_job]
     lt = table[table['job'].isin(last)]
     span = f"jobs {str(last[0]).split('_')[0]}-{str(last[-1]).split('_')[0]}" if last else ''
     plot_fast_top(lt, os.path.join(out, 'TOP_RANKERS.png'), max_spw=1e9, top=15,
-                  title=f'Top methods per sensor, last {len(last)} jobs ({span}): accuracy first, then speed',
-                  note=f"Last {len(last)} server job(s) with truth, {span}.")
+                  title=f'Top methods per sensor, {len(last)} jobs above {a.min_job} ({span}): accuracy first, then speed',
+                  note=f"{len(last)} server job(s) with truth above {a.min_job}, {span}.")
     print(f"{jobs['job'].nunique()} job(s) with truth -> {top_png}, {lines_png}, {ta_png}")
     sel, since = recent_jobs(jobs, a.after_job)
     if sel:
