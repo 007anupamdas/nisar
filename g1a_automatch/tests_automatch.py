@@ -3229,7 +3229,7 @@ def threshold_test_check(tmp):
           (os.path.exists(png), best, flat, bk['imw-ripe-nn'], TC._kt_of('imw-alike-nn-kt0p05-fsp1'),
            set(map(tuple, kts.values())), job['smnn_thresholds'], os.path.basename(pooled), calls),
           (True, {'imw-aliked-lg': 0.2, 'imw-sfd2-nn': 0.1}, ['imw-ripe-nn'], 0.2, ('imw-alike-nn-fsp1', 0.05),
-           {(0.2,)}, [0.9], 'THRESHOLD_TESTS.png', ['kt_test']))
+           {(0.2,), (0.015,)}, [0.9], 'THRESHOLD_TESTS.png', ['kt_test']))
 
 
 def speed_groups_check(tmp):

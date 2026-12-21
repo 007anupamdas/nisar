@@ -180,6 +180,11 @@ IMCUI_KEYPOINT = ('imw-sp-lg', 'imw-sp-nn', 'imw-sp-sg', 'imw-aliked-lg', 'imw-a
                   'imw-rord-nn', 'imw-d2net-nn', 'imw-sfd2-nn', 'imw-rdd-nn', 'imw-liftfeat-nn', 'imw-ripe-nn',
                   'imw-darkfeat-nn', 'imw-lanet-nn')
 IMCUI_KT = 0.2
+# Threshold tests 1694-1733 (MV 14, HV 6, HS 4, ML 2 jobs): SuperPoint, LiftFeat and LANet
+# do best at imcui's own 0.015 (SuperPoint at 0.2 had 1.5-3.5x its best error); RDD is flat
+# (0.2 kept); the others find the same points at any value.
+IMCUI_KT_BY = {'imw-sp-lg': 0.015, 'imw-sp-nn': 0.015, 'imw-sp-sg': 0.015,
+               'imw-liftfeat-nn': 0.015, 'imw-lanet-nn': 0.015}
 KT_TEST_VALUES = [0.015, 0.05, 0.1, 0.2, 0.3]      # the full window's threshold test: imcui's own, ..., the one in use
 # The methods the keypoint threshold changes (jobs 1694 / 1695: SuperPoint, LANet,
 # LiftFeat, RDD moved; ALIKE, ALIKED, D2Net, DarkFeat, RIPE, RoRD, SFD2 gave the same
@@ -191,7 +196,7 @@ KT_TEST_METHODS = ('imw-sp-lg', 'imw-sp-nn', 'imw-sp-sg', 'imw-lanet-nn', 'imw-l
 def _imcui(extra: Dict[str, Dict]) -> Dict[str, Dict]:
     """The imcui keypoint methods at the measured keypoint threshold, plus each
     sensor's best extra settings (multiscale 'fm1', sub-pixel 'fsp1')."""
-    out = {d: {'api.detect_threshold': [IMCUI_KT]} for d in IMCUI_KEYPOINT}
+    out = {d: {'api.detect_threshold': [IMCUI_KT_BY.get(d, IMCUI_KT)]} for d in IMCUI_KEYPOINT}
     for d, v in extra.items():
         out[d] = dict(out.get(d, {}), **v)
     return out
@@ -223,7 +228,7 @@ BEST_METHOD: Dict[str, Dict] = {
 
 # The ranking the built-in lists come from; a presets file written for an
 # earlier one keeps its own settings but not its detector lists.
-PRESETS_VERSION = '2026-12-16'
+PRESETS_VERSION = '2026-12-21'
 RANKED_KEYS = ('detectors',)
 GONE_KEYS = ('fast_detectors', 'slow_detectors')       # no longer used
 LOAD_NOTE = ''
