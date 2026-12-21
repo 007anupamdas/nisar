@@ -190,13 +190,9 @@ def sensor_of(scene: str, pixel_m: Optional[float]) -> str:
 
 
 def _log_resolution(d: str) -> Optional[float]:
-    lp = os.path.join(d, 'automatch.log')
-    try:
-        with open(lp, encoding='utf-8', errors='replace') as f:
-            m = re.search(r'working resolution ([\d.]+) m', f.read(200000))
-        return float(m.group(1)) if m else None
-    except OSError:
-        return None
+    import automatch_truth as T                     # automatch.log, or what it was renamed to
+    m = re.search(r'working resolution ([\d.]+) m', T.log_head(d, 200000))
+    return float(m.group(1)) if m else None
 
 
 def _job_used(d: str) -> Dict:
@@ -462,16 +458,10 @@ def job_meta(d: str) -> Dict:
     name = os.path.basename(os.path.normpath(d))
     scene = scene_id(job.get('input_path') or '')
     version, code = '', ''
-    lp = os.path.join(d, 'automatch.log')
-    if os.path.exists(lp):
-        try:
-            with open(lp, encoding='utf-8', errors='replace') as f:
-                head = f.read(20000)
-            m = re.search(r'automatch (\d{4}\.\d{2}\.\d{2}), code (\w+)', head)
-            if m:
-                version, code = m.group(1), m.group(2)
-        except OSError:
-            pass
+    import automatch_truth as T                     # automatch.log, or what it was renamed to
+    m = re.search(r'automatch (\d{4}\.\d{2}\.\d{2}), code (\w+)', T.log_head(d, 20000))
+    if m:
+        version, code = m.group(1), m.group(2)
     done = 0.0
     for n in ('RUN_MANIFEST.csv', 'TRUTH_RANKING.csv', 'job_used.json'):
         if os.path.exists(os.path.join(d, n)):

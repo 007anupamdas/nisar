@@ -189,6 +189,7 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
     import automatch_truth as T
     kinds = tuple(kinds)
     name = os.path.basename(os.path.normpath(job_dir))
+    T.restore_names(job_dir)
     with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
         job = json.load(f)
     out_name = out_name or ('CLOUDFREE' if kinds == ('cloud',) else 'FILTERED')
@@ -292,6 +293,8 @@ def batch(folder: str, jobs: str = '', **kw) -> pd.DataFrame:
     kinds = tuple(kw.get('kinds') or ('cloud',))
     all_name = ('CLOUDFREE' if kinds == ('cloud',) else 'FILTERED') + '_ALL.csv'
     import automatch_cross as X
+    import automatch_truth as T
+    T.restore_names(folder)                  # files renamed _<job> to be copied: the usual names back
     if os.path.exists(os.path.join(folder, 'job_used.json')):
         try:
             return pd.DataFrame([filter_job(folder, **kw)])

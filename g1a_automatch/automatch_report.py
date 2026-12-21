@@ -469,6 +469,8 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
         except Exception as e:
             print(f'[Report] manual points {os.path.basename(truth_csv)} unreadable: {type(e).__name__}: {e}')
     jd = job_dir if os.path.isdir(job_dir) else os.path.dirname(job_dir)
+    import automatch_truth as _T
+    _T.restore_names(jd)                     # files renamed _<job> to be copied: the usual names back
     if not os.path.exists(os.path.join(jd, 'job_used.json')):          # FILTERED/ or CLOUDFREE/ of a job
         jd = os.path.dirname(os.path.normpath(jd))
     ctx = plot_context(jd, truth_csv) if files else {}

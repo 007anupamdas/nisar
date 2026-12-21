@@ -59,6 +59,7 @@ def run(job_dir: str, truth_csv: str = '', within: float = 1.5, max_n: int = 8, 
     import automatch_cross as X
     import automatch_report as RP
     import automatch_truth as T
+    T.restore_names(job_dir)                 # files renamed _<job> to be copied: the usual names back
     truth_csv = truth_csv or X.job_truth_csv(job_dir)
     rk_path = os.path.join(job_dir, 'TRUTH_RANKING.csv')
     if not truth_csv or not os.path.exists(rk_path):

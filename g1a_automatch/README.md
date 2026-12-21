@@ -1968,3 +1968,30 @@ against the method's best, as the median over the jobs. With a truth file,
 `THRESHOLD_TEST.png` in the output folder compares truth error, truth points
 reached and time per window, and rings the best threshold per method. The
 values that win across test jobs then go into the presets automatch_run uses.
+
+## Collecting files to upload; job folders with renamed files
+
+**Collect files for upload** (full window, Tools menu; or
+`python automatch_job.py collect <job folder | folder of jobs> --to <folder>
+[--jobs 1690-1710] [--split-mb 1.8]`) copies each finished job's files into
+a folder of its own, named by the job: `automatch_1706.log`,
+`job_used_1706.json`, `TRUTH_RANKING_1706.csv`, `PERFORMANCE_1706.csv`,
+`THRESHOLD_TEST_1706.csv`, `CLOUD_INFO_1706.json`,
+`CLOUD_PARAMS_<time>_1706.txt` (and TRUTH_CHECK / CROSS_SUMMARY when there).
+
+- **Job number:** the last digits of the folder's name (`output1706` → 1706).
+- **Large logs:** cut into parts `aa`, `ab` … at line ends, with
+  `--split-mb`.
+- **The job folders are not changed,** and PNGs are left out (they are drawn
+  again from these files).
+
+**Job folders whose files were renamed in place** (`job_used_1706.json`,
+`TRUTH_RANKING_1706.csv`, `automatch_1706.log` or its parts …) still work
+with every tool: truth check, filter points, benchmark, cross-check, report,
+detector plots and finish. When a tool opens such a folder, it copies the
+files back to the usual names wherever those are missing, and logs it; the
+renamed copies stay. A folder holding several jobs' files (an upload folder)
+is left alone. New runs also record their pixel size in `RUN_MANIFEST.csv`,
+so a missing log no longer matters for it; without that or the log, a server
+input path is tried through the share mapping before the pixel size is
+given up.

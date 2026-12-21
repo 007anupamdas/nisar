@@ -817,27 +817,26 @@ STALE_S = 6 * 3600.0               # a log untouched this long: the job is not r
 
 def job_state(d: str) -> str:
     """'finished' (an automatch run that ended: job_used.json, RUN_MANIFEST.csv
-    and '[Job] done' at the end of automatch.log), 'compare' (a compare
+    and '[Job] done' at the end of its log -- automatch.log or what it was
+    renamed to, automatch_<job>.log), 'compare' (a compare
     job's TRUTH_RANKING.csv + TRUTH_POINTS.csv), 'running' (an automatch run
     still going), or '' (not an automatch output: another user's or tool's)."""
+    import automatch_truth as T
+    T.restore_names(d)                     # files renamed _<job> to be copied: the usual names back
     has = lambda n: os.path.exists(os.path.join(d, n))
-    if has('job_used.json') and (has('automatch.log') or has('RUN_MANIFEST.csv')):
+    logs = T.job_logs(d) if has('job_used.json') else []    # automatch.log, or what it was renamed to
+    if has('job_used.json') and (logs or has('RUN_MANIFEST.csv')):
         done = has('RUN_MANIFEST.csv')
         tail = b''
-        if has('automatch.log'):
-            try:
-                with open(os.path.join(d, 'automatch.log'), 'rb') as f:
-                    f.seek(max(0, os.path.getsize(os.path.join(d, 'automatch.log')) - 8192))
-                    tail = f.read()
-            except OSError:
-                pass
+        if logs:
+            tail = T.log_tail(d)
             done = done and b'[Job] done' in tail
         if done:
             return 'finished'
         # ended with an error after matching (e.g. job 1066: the end-of-job truth step):
         # its matches and ranking are there, so it can be benchmarked and cross-checked
-        stopped = b'Traceback (most recent call last)' in tail or (
-            has('automatch.log') and time.time() - os.path.getmtime(os.path.join(d, 'automatch.log')) > STALE_S)
+        lm = T.log_mtime(d)
+        stopped = b'Traceback (most recent call last)' in tail or (lm is not None and time.time() - lm > STALE_S)
         if stopped and (has('TRUTH_RANKING.csv') or glob.glob(os.path.join(d, 'RUN_MANIFEST_gpu*.csv'))):
             return 'finished'
         return 'running'

@@ -36,11 +36,22 @@ from typing import Dict, List, Optional, Tuple
 
 
 def run_folders(folder: str) -> List[str]:
-    """folder itself when it is a run, else the runs in it (one level, then two)."""
-    if os.path.exists(os.path.join(folder, 'job_used.json')):
-        return [folder]
+    """folder itself when it is a run, else the runs in it (one level, then
+    two); a run whose files were renamed to be copied (job_used_1706.json ...)
+    gets the usual names back first (automatch_truth.restore_names)."""
+    import automatch_truth as T
+
+    def runs(pat):
+        dirs = sorted({os.path.dirname(p) for n in ('job_used.json', 'job_used_*.json')
+                       for p in glob.glob(os.path.join(folder, pat, n))})
+        for d in dirs:
+            T.restore_names(d)
+        return [d for d in dirs if os.path.exists(os.path.join(d, 'job_used.json'))]
+    here = runs('')
+    if here:
+        return [os.path.normpath(folder)] if os.path.normpath(here[0]) == os.path.normpath(folder) else here
     for pat in ('*', os.path.join('*', '*')):
-        found = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(folder, pat, 'job_used.json')))
+        found = runs(pat)
         if found:
             return found
     return []
@@ -103,6 +114,7 @@ def redo_final(run: str, truth_csv: str, res: Dict, crs: str) -> List[str]:
 
 def check_run(run: str, truth_csv: str, radius_m: float = 5000.0, refinal: bool = False) -> List[Dict]:
     import automatch_truth as T
+    T.restore_names(run)
     name = os.path.basename(os.path.normpath(run))
     crs = T.working_crs_of(run)
     if not crs:

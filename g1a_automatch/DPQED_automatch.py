@@ -1379,6 +1379,62 @@ class TruthCheckDialog(QtWidgets.QDialog):
         return a
 
 
+class CollectDialog(QtWidgets.QDialog):
+    """Copy what to upload from finished job folders, each file named by its job
+    (automatch_collect): nothing has to be renamed inside the job folders."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Collect files for upload')
+        self.settings = settings
+        f = QtWidgets.QFormLayout(self)
+        f.addRow(QtWidgets.QLabel('Copies each finished job\'s log, job_used.json, TRUTH_RANKING, PERFORMANCE, '
+                                  'THRESHOLD_TEST, CLOUD_INFO and CLOUD_PARAMS into one folder, named by the job '
+                                  '(automatch_1706.log, TRUTH_RANKING_1706.csv ...). The job folders are not '
+                                  'changed; PNGs are left out.'))
+        self.folder = PathRow('dir')
+        self.folder.setText(settings.value('collect_folder', '') or '')
+        self.folder.setToolTip('A job folder or a folder of jobs (e.g. V:\\ICIGDev\\GPUPOC\\output)')
+        f.addRow('Job folder(s)', self.folder)
+        self.jobs = QtWidgets.QLineEdit(settings.value('collect_jobs', '') or '')
+        self.jobs.setPlaceholderText('all, or e.g. 1690-1710')
+        f.addRow('Jobs', self.jobs)
+        self.to = PathRow('dir')
+        self.to.setText(settings.value('collect_to', '') or '')
+        self.to.setToolTip('A folder of its own for the copies (the one you upload from)')
+        f.addRow('Copy to', self.to)
+        self.split = QtWidgets.QDoubleSpinBox()
+        self.split.setRange(0.0, 1000.0)
+        self.split.setDecimals(1)
+        self.split.setSuffix(' MB')
+        self.split.setValue(float(settings.value('collect_split', 0.0) or 0.0))
+        self.split.setToolTip('Logs larger than this are cut into parts aa, ab, ... at line ends (0: whole)')
+        f.addRow('Split logs over', self.split)
+        bb = _DBB(BTN_OK | BTN_CANCEL)
+        bb.button(BTN_OK).setText('Collect')
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def args(self):
+        a = ['collect', self.folder.text().strip(), '--to', self.to.text().strip()]
+        if self.jobs.text().strip():
+            a += ['--jobs', self.jobs.text().strip()]
+        if self.split.value() > 0:
+            a += ['--split-mb', f'{self.split.value():g}']
+        return a
+
+    def _accept(self):
+        if not os.path.isdir(self.folder.text().strip()) or not self.to.text().strip():
+            QtWidgets.QMessageBox.warning(self, 'Collect', 'Choose an existing job folder (or folder of jobs) and '
+                                                           'the folder to copy to.')
+            return
+        for k, v in (('collect_folder', self.folder.text().strip()), ('collect_jobs', self.jobs.text().strip()),
+                     ('collect_to', self.to.text().strip()), ('collect_split', self.split.value())):
+            self.settings.setValue(k, v)
+        self.accept()
+
+
 class FilterDialog(QtWidgets.QDialog):
     """Filter finished jobs (automatch_job filter): matches on cloud and
     inside featureless areas (water bodies, uniform blobs) left out, the job
@@ -2603,6 +2659,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             if title:
                 btns.addStretch(1)
             bl.addLayout(btns)
+        menu.addAction('Collect files for upload…', self.collect_dialog)    # the menu only: the rows are full
         self.btn_stop.setEnabled(False)
         self.lbl_status = QtWidgets.QLabel('Ready.')
         bl.addWidget(self.lbl_status)
@@ -4052,6 +4109,14 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             n = max(1000, min(want, cap))
             parts.append(f'{w} px: {n:,}' + (f' (capped; {want:,} at this density)' if want > cap else ''))
         self.lbl_kp.setText('auto gives ' + ' · '.join(parts) if parts else '')
+
+    def collect_dialog(self, *_, run=True):
+        """Copy finished jobs' upload files, named by job; run=False returns it unshown (tests)."""
+        dlg = CollectDialog(self.settings, self)
+        dlg.accepted.connect(lambda: self._start_simple(dlg.args(), 'collect'))
+        if run:
+            dlg.exec() if hasattr(dlg, 'exec') else dlg.exec_()
+        return dlg
 
     def filter_dialog(self, *_, run=True):
         """Filter finished jobs' points (cloud, featureless interiors); run=False returns it unshown (tests)."""

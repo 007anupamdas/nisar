@@ -736,11 +736,116 @@ def find_runs(output_dir: str) -> List[Dict]:
     return runs
 
 
+_RESTORED: set = set()
+
+
+def renamed_id(output_dir: str) -> str:
+    """The job id a job folder's files were renamed with to be copied
+    (job_used_1706.json, automatch_1706.log or automatch_1706aa.log ...: '1706'),
+    or '' when they were not."""
+    names = os.listdir(output_dir) if os.path.isdir(output_dir) else []
+    ids = {m.group(1) for n in names for m in [re.match(r'^job_used_(.+)\.json$', n)]
+           if m and m.group(1) != 'server'}                     # job_used_server.json: finish's own copy
+    if not ids:
+        for n in names:
+            m = re.match(r'^automatch_(.+?)([a-z]{2})?\.log$', n)
+            if m:
+                ids.add(m.group(1) if (m.group(2) and m.group(1)[-1:].isdigit()) else m.group(1) + (m.group(2) or ''))
+    # one job's folder only: files of several jobs side by side are an upload folder, not a renamed job
+    return ids.pop() if len(ids) == 1 else ''
+
+
+def restore_names(output_dir: str, quiet: bool = False) -> List[str]:
+    """Files renamed inside a job folder to be copied (<name>_<job>.<ext>:
+    job_used_1706.json, TRUTH_RANKING_1706.csv, PERFORMANCE_1706.csv,
+    CLOUD_PARAMS_<time>_1706.txt, automatch_1706.log or its parts
+    automatch_1706aa.log, ab ...): copied back to the names the tools read,
+    where those are missing; the renamed copies stay. Once per folder and
+    run; returns the names made."""
+    import shutil
+    d = os.path.abspath(output_dir)
+    if d in _RESTORED or not os.path.isdir(d):
+        return []
+    _RESTORED.add(d)
+    jid = renamed_id(d)
+    if not jid:
+        return []
+    made = []
+    try:
+        for n in sorted(os.listdir(d)):
+            m = re.match(rf'^(?P<stem>.+)_{re.escape(jid)}\.(?P<ext>[A-Za-z0-9]+)$', n)
+            if not m:
+                continue
+            std = f"{m.group('stem')}.{m.group('ext')}"
+            if not os.path.exists(os.path.join(d, std)):
+                shutil.copy2(os.path.join(d, n), os.path.join(d, std))
+                made.append(std)
+        parts = sorted(glob.glob(os.path.join(d, f'automatch_{glob.escape(jid)}[a-z][a-z].log')))
+        if parts and not os.path.exists(os.path.join(d, 'automatch.log')):
+            with open(os.path.join(d, 'automatch.log'), 'wb') as out:
+                for p in parts:
+                    with open(p, 'rb') as f:
+                        shutil.copyfileobj(f, out)
+            made.append('automatch.log')
+    except OSError as e:
+        print(f'[Job] {os.path.basename(d)}: the renamed files (_{jid}) could not be copied back ({e})', flush=True)
+    if made and not quiet:
+        print(f"[Job] {os.path.basename(d)}: {', '.join(made)} copied back from the files renamed _{jid} (the tools "
+              f"read the usual names; the renamed copies stay)", flush=True)
+    return made
+
+
+def job_logs(output_dir: str) -> List[str]:
+    """A job folder's log: automatch.log, else what it was renamed to there
+    (automatch_<job>.log, or its parts automatch_<job>aa.log, ab, ... in order,
+    as logs are split to be copied)."""
+    main = os.path.join(output_dir, 'automatch.log')
+    if os.path.isfile(main):
+        return [main]
+    return sorted(p for p in glob.glob(os.path.join(output_dir, 'automatch*.log')) if os.path.isfile(p))
+
+
+def log_head(output_dir: str, n: int = 400000) -> str:
+    """The first n characters of a job's log (job_logs: its parts in order); '' without one."""
+    out = ''
+    for p in job_logs(output_dir):
+        try:
+            with open(p, encoding='utf-8', errors='replace') as f:
+                out += f.read(n - len(out))
+        except OSError:
+            continue
+        if len(out) >= n:
+            break
+    return out
+
+
+def log_tail(output_dir: str, n: int = 8192) -> bytes:
+    """The last n bytes of a job's log (its last part); b'' without one."""
+    logs = job_logs(output_dir)
+    if not logs:
+        return b''
+    try:
+        with open(logs[-1], 'rb') as f:
+            f.seek(max(0, os.path.getsize(logs[-1]) - n))
+            return f.read()
+    except OSError:
+        return b''
+
+
+def log_mtime(output_dir: str) -> Optional[float]:
+    """When a job's log was last written (its newest part); None without one."""
+    times = [os.path.getmtime(p) for p in job_logs(output_dir) if os.path.exists(p)]
+    return max(times) if times else None
+
+
 def job_resolution(output_dir: str) -> Optional[float]:
-    """The working pixel size of a finished job: its target_resolution, else
-    the 'working resolution' its log names (the input may not be reachable
-    from here), else the input's own."""
+    """The working pixel size of a finished job (files renamed to be copied
+    are copied back first: restore_names): its target_resolution, else
+    the one its manifest records, else the 'working resolution' its log names
+    (automatch.log or what it was renamed to: job_logs), else the input's own
+    (where this machine reaches it, also through the share mapping)."""
     import re
+    restore_names(output_dir)
     job = {}
     try:
         with open(os.path.join(output_dir, 'job_used.json'), encoding='utf-8') as f:
@@ -749,18 +854,27 @@ def job_resolution(output_dir: str) -> Optional[float]:
         pass
     if job.get('target_resolution'):
         return float(job['target_resolution'])
-    try:
-        with open(os.path.join(output_dir, 'automatch.log'), encoding='utf-8', errors='replace') as f:
-            m = re.search(r'working resolution ([\d.]+) m', f.read(400000))
-        if m:
-            return float(m.group(1))
-    except OSError:
-        pass
-    if job.get('input_path'):
+    for man in [os.path.join(output_dir, 'RUN_MANIFEST.csv')] + sorted(
+            glob.glob(os.path.join(output_dir, 'RUN_MANIFEST_gpu*.csv'))):
         try:
+            m = pd.read_csv(man)
+        except Exception:
+            continue
+        if 'resolution_m' in m.columns and m['resolution_m'].notna().any():
+            return float(m['resolution_m'].dropna().iloc[0])
+    m = re.search(r'working resolution ([\d.]+) m', log_head(output_dir))
+    if m:
+        return float(m.group(1))
+    inp = job.get('input_path') or ''
+    if inp:
+        try:
+            import automatch_cross as X
             import automatch_engine as E
-            return float(E.InputScene(job['input_path'], E.PipelineConfig(
-                nisar_band=job.get('nisar_band', 'auto'), nisar_frequency=job.get('nisar_frequency', 'A'))).native_res)
+            for loc in (inp, X.local_path(inp, output_dir, job.get('output_dir') or ''), X._by_share(inp)):
+                if loc and os.path.exists(loc):
+                    return float(E.InputScene(loc, E.PipelineConfig(
+                        nisar_band=job.get('nisar_band', 'auto'),
+                        nisar_frequency=job.get('nisar_frequency', 'A'))).native_res)
         except Exception:
             pass
     return None
@@ -786,10 +900,8 @@ def consensus_settings(output_dir: str) -> Optional[Dict]:
 def crs_from_log(output_dir: str) -> Optional[str]:
     """The working CRS a job's log names ('working_crs: <WKT or EPSG>')."""
     import re
-    try:
-        with open(os.path.join(output_dir, 'automatch.log'), encoding='utf-8', errors='replace') as f:
-            head = f.read(400000)
-    except OSError:
+    head = log_head(output_dir)
+    if not head:
         return None
     for m in re.finditer(r'working_crs:\s*(\S.*)', head):
         text = m.group(1).split('[GPU ')[0].strip()
@@ -858,6 +970,7 @@ def compare(output_dir: str, truth_csv: str, radius_m: float = 5000.0, chips: st
     nothing is written into them); their matches are still scored match by
     match. progress: a line per run, starting with it. Each raw match file
     is read once, however many runs (plain, sub-cell variants) use it."""
+    restore_names(output_dir)               # files renamed _<job> to be copied: the usual names back
     crs = working_crs or working_crs_of(output_dir)
     if not crs:
         raise ValueError('working CRS unknown: pass working_crs (e.g. EPSG:32640)')

@@ -622,7 +622,9 @@ def finish_spec(job_dir: str, share: Tuple[str, str] = ('', ''), device: str = '
     run again, then the truth comparison, the cross-check and the RIVAL
     files made afresh. The server's job file is kept as job_used_server.json."""
     import automatch_cross as X
+    import automatch_truth as T
     X.SHARE = tuple(share) if share else X.SHARE
+    T.restore_names(job_dir)                 # files renamed _<job> to be copied: the usual names back
     with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
         job = json.load(f)
     kept = os.path.join(job_dir, 'job_used_server.json')
@@ -2382,6 +2384,7 @@ def run_job(job: Dict) -> Dict:
                    'error': rec.get('error') if isinstance(rec.get('error'), str) else '',
                    'coarse_offsets': rec.get('coarse_offsets'), 'consensus_score': _best_score(rec),
                    'minutes': round((time.time() - t0) / 60.0, 2), 'working_crs': scene.working_crs,
+                   'resolution_m': res,
                    'detector_seconds': rec.get('seconds'), 'gpu_peak_gb': rec.get('gpu_peak_gb'),
                    'gpu_window_px': rec.get('gpu_window_px'),
                    'filtered_dir': rec.get('filtered_dir'), 'final_dir': rec.get('final_dir')}
@@ -2572,6 +2575,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser('cloudfilter', help='reject the match points of finished jobs that fall on cloud and score '
                                        'them again (options: python automatch_cloudfilter.py -h)'
                    ).add_argument('rest', nargs=argparse.REMAINDER)
+    sub.add_parser('collect', help='copy what to upload from finished job folders, each file named by its job '
+                                   '(automatch_1706.log, TRUTH_RANKING_1706.csv ...), into a folder of its own: '
+                                   'nothing renamed in the job folders (options: python automatch_collect.py -h)'
+                   ).add_argument('rest', nargs=argparse.REMAINDER)
     sub.add_parser('refsubset', help='copy the reference tiles inside a region (G1A: India and neighbours) to a '
                                      'local folder (options: python automatch_refsubset.py -h)'
                    ).add_argument('rest', nargs=argparse.REMAINDER)
@@ -2620,6 +2627,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == 'cloudfilter':
         import automatch_cloudfilter as CF
         return CF.main(list(argv[1:]))
+    if argv and argv[0] == 'collect':
+        import automatch_collect as CO
+        return CO.main(list(argv[1:]))
     if argv and argv[0] == 'refsubset':
         import automatch_refsubset as RS
         return RS.main(list(argv[1:]))

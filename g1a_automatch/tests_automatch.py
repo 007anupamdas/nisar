@@ -2640,6 +2640,16 @@ def test_gui_dialog():
                '--share-local' in targs), (['truthcheck', 'V:/ICIGDev/GPUPOC/output', 'D:/g1a/automatch'],
                                             'D:/g1a/truth', True, False, True))
         tdlg.close()
+        cdlg = w.collect_dialog(run=False)
+        cdlg.folder.setText('V:/ICIGDev/GPUPOC/output')
+        cdlg.jobs.setText('1690-1710')
+        cdlg.to.setText('D:/upload')
+        cdlg.split.setValue(1.8)
+        check('gui: Tools -> Collect files for upload: the job folders, the jobs, where to, the log split size',
+              (cdlg.args(), any(a.text() == 'Collect files for upload…' for a in w.menuBar().actions()[0].menu().actions())),
+              (['collect', 'V:/ICIGDev/GPUPOC/output', '--to', 'D:/upload', '--jobs', '1690-1710', '--split-mb', '1.8'],
+               True))
+        cdlg.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
               (bool(tcmd) and tcmd[-1].replace('\\', '/').endswith('gcp_train/gcp_train_gui.py'),
@@ -2933,6 +2943,7 @@ def test_truth_per_band(tmp):
     tif_meta_check(tmp)
     speed_groups_check(tmp)
     threshold_test_check(tmp)
+    renamed_log_check(tmp)
     check('truth per band: the suffixes of a channel; the file of each band',
           (T.band_suffixes('band4')[:4],
            os.path.basename(T.truth_for_channel(b4, 'band4')), os.path.basename(T.truth_for_channel(b4, 'band5')),
@@ -3044,6 +3055,104 @@ def auto_windows_check(tmp):
           'above 20 km), 1024 for an unknown sensor; sizes given are kept',
           (mv['window_sizes'], hs['window_sizes'], mvb['window_sizes'], man['window_sizes'], unk['window_sizes'],
            'auto' in n1, n3), ([1024], [512], [2048], [512, 1024], [1024], True, ''))
+
+
+def renamed_log_check(tmp):
+    """A job folder whose automatch.log was renamed to be copied
+    (automatch_1706.log, or split into automatch_1706aa.log, ab ...): the
+    tools still find its pixel size, working CRS, version and whether it
+    finished; a new manifest records the pixel size itself."""
+    import re
+    import automatch_bench as B
+    import automatch_cross as X
+    import automatch_truth as T
+    import pandas as _pd
+    head = ('kornia version: 0.8.2\n[Job] automatch 2026.12.14, code 1a2b3c4d (/srv/g1a_automatch)\n'
+            '       working_crs: EPSG:32644\n[Job] scene: 2 sweep point(s), working resolution 45.0 m, RANSAC\n')
+    tail = '... matching ...\n[Job] done in 12.3 min; manifest RUN_MANIFEST.csv\n'
+
+    def job(name, logs, manifest_res=None):
+        d = os.path.join(tmp, 'renamed_logs', name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'job_used.json'), 'w') as f:
+            json.dump({'input_path': '/maintenance/unreachable/G1A_MV_G_X.tif', 'output_dir': '/maintenance/out'}, f)
+        row = {'sweep': 'win1024_nfauto', 'working_crs': 'EPSG:32644'}
+        if manifest_res:
+            row['resolution_m'] = manifest_res
+        _pd.DataFrame([row]).to_csv(os.path.join(d, 'RUN_MANIFEST.csv'), index=False)
+        for fname, text in logs.items():
+            with open(os.path.join(d, fname), 'w') as f:
+                f.write(text)
+        return d
+    one = job('1706', {'automatch_1706.log': head + tail})
+    split = job('1707', {'automatch_1707aa.log': head + 'x' * 1000, 'automatch_1707ab.log': tail})
+    nolog = job('1708', {}, manifest_res=180.0)
+    orig = job('1709', {'automatch.log': head + tail})
+    got = [(T.job_resolution(d), T.crs_from_log(d), X.job_state(d), B._log_resolution(d)) for d in (one, split, orig)]
+    # every uploaded file renamed in place (job_used_1710.json, TRUTH_RANKING_1710.csv, CLOUD_PARAMS_<t>_1710.txt,
+    # the log in parts): the tools find the job and read the usual names again (copied back); an upload folder
+    # with several jobs' files is left alone
+    import automatch_truthcheck as TC
+    import automatch_collect as CO
+    par = os.path.join(tmp, 'renamed_all')
+    rj = os.path.join(par, 'output1710')
+    os.makedirs(rj, exist_ok=True)
+    with open(os.path.join(rj, 'job_used_1710.json'), 'w') as f:
+        json.dump({'input_path': '/maintenance/x/G1A_MV_G_X.tif', 'target_resolution': 45.0}, f)
+    _pd.DataFrame([{'sweep': 'win1024_nfauto', 'working_crs': 'EPSG:32644'}]).to_csv(
+        os.path.join(rj, 'RUN_MANIFEST.csv'), index=False)
+    _pd.DataFrame([{'rank': 1, 'detector': 'disk', 'truth_rmse_m': 50.0}]).to_csv(
+        os.path.join(rj, 'TRUTH_RANKING_1710.csv'), index=False)
+    open(os.path.join(rj, 'CLOUD_PARAMS_20261219_073035_1710.txt'), 'w').write('thick_pct: 12\n')
+    open(os.path.join(rj, 'automatch_1710aa.log'), 'w').write(head)
+    open(os.path.join(rj, 'automatch_1710ab.log'), 'w').write(tail)
+    up = os.path.join(tmp, 'renamed_upload')
+    os.makedirs(up, exist_ok=True)
+    for j in ('1690', '1691'):
+        open(os.path.join(up, f'job_used_{j}.json'), 'w').write('{}')
+        open(os.path.join(up, f'automatch_{j}.log'), 'w').write(head)
+    import contextlib as _cl
+    import io as _io
+    with _cl.redirect_stdout(_io.StringIO()) as _buf:
+        runs = TC.run_folders(par)
+        state = X.job_state(rj)
+        T.restore_names(up)
+    restored = sorted(n for n in os.listdir(rj) if not re.search(r'_1710', n))
+    log_ok = open(os.path.join(rj, 'automatch.log')).read() == head + tail
+    # collect: the upload files of a normal job folder, named by its job, the job folder unchanged
+    nj = job('output1720', {'automatch.log': head + tail})
+    _pd.DataFrame([{'rank': 1}]).to_csv(os.path.join(nj, 'TRUTH_RANKING.csv'), index=False)
+    _pd.DataFrame([{'detector': 'disk'}]).to_csv(os.path.join(nj, 'PERFORMANCE.csv'), index=False)
+    open(os.path.join(nj, 'CLOUD_PARAMS_20261220_010101.txt'), 'w').write('x\n')
+    before = sorted(os.listdir(nj))
+    dest = os.path.join(tmp, 'collected')
+    with _cl.redirect_stdout(_io.StringIO()):
+        rows = CO.collect(nj, dest)
+        CO.collect(nj, os.path.join(tmp, 'collected_split'), split_mb=0.0001)   # ~100 bytes: parts
+    check('files renamed in a job folder to be copied (job_used_1710.json, TRUTH_RANKING_1710.csv, the log in '
+          'parts ...): the job is found and the usual names copied back (the renamed stay); an upload folder of '
+          'several jobs is left alone; collect copies a job\'s upload files named by its job, the job folder '
+          'unchanged, the log split into parts when asked',
+          ([os.path.basename(r) for r in runs], state, restored, log_ok, sorted(os.listdir(up)),
+           sorted(os.listdir(dest)), sorted(os.listdir(nj)) == before,
+           sorted(n for n in os.listdir(os.path.join(tmp, 'collected_split')) if n.startswith('automatch_'))[:2],
+           rows[0]['job']),
+          (['output1710'], 'finished', ['CLOUD_PARAMS_20261219_073035.txt', 'RUN_MANIFEST.csv', 'TRUTH_RANKING.csv',
+                                        'automatch.log', 'job_used.json'], True,
+           ['automatch_1690.log', 'automatch_1691.log', 'job_used_1690.json', 'job_used_1691.json'],
+           ['CLOUD_PARAMS_20261220_010101_1720.txt', 'PERFORMANCE_1720.csv', 'TRUTH_RANKING_1720.csv',
+            'automatch_1720.log', 'job_used_1720.json'], True, ['automatch_1720aa.log', 'automatch_1720ab.log'],
+           '1720'))
+    parts = os.path.join(tmp, 'renamed_logs', 'parts_only')
+    os.makedirs(parts, exist_ok=True)
+    open(os.path.join(parts, 'automatch_1711aa.log'), 'w').write(head + 'x' * 1000)
+    open(os.path.join(parts, 'automatch_1711ab.log'), 'w').write(tail)
+    check('a job whose automatch.log was renamed (automatch_1706.log, or split aa / ab): pixel size, working CRS '
+          'and "finished" still found (the parts joined back into automatch.log; read as they are, the head from '
+          'the first part, the end from the last); a manifest with the pixel size needs no log at all',
+          (got, T.job_resolution(nolog), [os.path.basename(p) for p in T.job_logs(split)],
+           'working resolution 45.0 m' in T.log_head(parts), b'[Job] done' in T.log_tail(parts)),
+          ([(45.0, 'EPSG:32644', 'finished', 45.0)] * 3, 180.0, ['automatch.log'], True, True))
 
 
 def threshold_test_check(tmp):
