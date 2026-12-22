@@ -613,6 +613,35 @@ def _summary_records(out_dir: str, job: Dict) -> Dict[Tuple[str, str], Dict]:
     return out
 
 
+JOB_PATH_KEYS = ('input_path', 'reference_dir', 'truth_csv', 'weights_cache_dir', 'manual_gcp_csv', 'cloud_mask_from',
+                 'cloud_spectf_vnir', 'cloud_spectf_weights', 'cloud_tiraux_checkpoint', 'cloud_model_dir')
+
+
+def paths_here(job: Dict, job_dir: str) -> Dict:
+    """A copy of a job's settings with its files and folders (written where
+    it ran: /maintenance/... on the server) as this machine sees them: through
+    the mount the job folder is opened from (V:\\ICIGDev\\... for
+    /maintenance/ICIGDev/..., automatch_cross.local_path), else the share
+    mapping (automatch_cross.SHARE); left as they are when neither reaches
+    them."""
+    import automatch_cross as X
+    server_out = job.get('output_dir') or ''
+
+    def here(p):
+        if not isinstance(p, str) or not p:
+            return p
+        for loc in (p, X.local_path(p, job_dir, server_out), X._by_share(p)):
+            if loc and os.path.exists(loc):
+                return loc
+        return X._by_share(p)
+    out = dict(job)
+    for k in JOB_PATH_KEYS:
+        if out.get(k):
+            out[k] = here(out[k])
+    out['cloud_vis_clear'] = [here(p) for p in (out.get('cloud_vis_clear') or [])]
+    return out
+
+
 def finish_spec(job_dir: str, share: Tuple[str, str] = ('', ''), device: str = '', rerun: str = 'missing') -> Dict:
     """The job of a finished (or crashed) job folder, to run again here with
     what it has: its settings from job_used.json, every path through the
@@ -631,19 +660,7 @@ def finish_spec(job_dir: str, share: Tuple[str, str] = ('', ''), device: str = '
     if not os.path.exists(kept):
         shutil.copyfile(os.path.join(job_dir, 'job_used.json'), kept)
     server_out = job.get('output_dir') or ''
-
-    def here(p):
-        if not isinstance(p, str) or not p:
-            return p
-        for loc in (p, X.local_path(p, job_dir, server_out), X._by_share(p)):
-            if loc and os.path.exists(loc):
-                return loc
-        return X._by_share(p)
-    for k in ('input_path', 'reference_dir', 'truth_csv', 'weights_cache_dir', 'manual_gcp_csv', 'cloud_mask_from',
-              'cloud_spectf_vnir', 'cloud_spectf_weights', 'cloud_tiraux_checkpoint', 'cloud_model_dir'):
-        if job.get(k):
-            job[k] = here(job[k])
-    job['cloud_vis_clear'] = [here(p) for p in (job.get('cloud_vis_clear') or [])]
+    job = paths_here(job, job_dir)
     job.update(output_dir=job_dir, temp_dir=os.path.join(job_dir, '_cache'), resume=True,
                _reuse={'missing': 'missing', 'failed': 'failed', 'all': ''}.get(rerun, 'missing'),
                _server_output_dir=server_out)

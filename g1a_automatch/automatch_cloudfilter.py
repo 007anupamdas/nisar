@@ -108,7 +108,10 @@ def cloud_mask_for(job_dir: str, job: Dict, overrides: Optional[Dict] = None, ou
                                 f"--share-server)")
     if os.path.isdir(inp) or inp.lower().endswith(('.h5', '.hdf5')):
         raise ValueError('cloud masking is for raster inputs (NISAR is radar)')
-    cfg = dict(J.normalize({k: v for k, v in job.items() if k in J.DEFAULT_JOB}), cloud_mask='on',
+    # a server job opened through the share: its weights folder (and the other
+    # files it names) as seen from here, e.g. V:\...\imw_cache for /maintenance/.../imw_cache
+    here = J.paths_here(job, job_dir)
+    cfg = dict(J.normalize({k: v for k, v in here.items() if k in J.DEFAULT_JOB}), cloud_mask='on',
                **(overrides or {}))
     out = out or os.path.join(job_dir, CLOUD_DIR)
 

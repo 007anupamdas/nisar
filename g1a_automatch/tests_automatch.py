@@ -6071,6 +6071,43 @@ def test_refsubset(tmp):
           [os.path.basename(p) for p in RS.pick(fp, RS.G1A_REGION, 1)], ['LC81500402016314LGN00_B8.tif'])
 
 
+def cloudfilter_share_check(tmp):
+    """A server job filtered from a workstation through the share: the cloud
+    model's weights folder the job names (/maintenance/.../imw_cache) is
+    looked for on the mount its folder is opened from (V:\\...), not at the
+    server path."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    import automatch_cloud as C
+    import automatch_cloudfilter as CF
+    share = os.path.join(tmp, 'Vshare')
+    jd = os.path.join(share, 'ICIGDev', 'GPUPOC', 'output', 'output1707')
+    wd = os.path.join(share, 'ICIGDev', 'GPUPOC', 'input', 'dqe', 'imw_runtime', 'imw_cache')
+    idir = os.path.join(share, 'ICIGDev', 'GPUPOC', 'input', 'dqe', 'g1a', '1707', 'input')
+    for d in (jd, os.path.join(wd, 'omnicloudmask'), idir):
+        os.makedirs(d, exist_ok=True)
+    name = 'G1A_MV_G_17DEC2026_261217045239_26121706_SPLC00GTD_5_1.tif'
+    with rasterio.open(os.path.join(idir, name), 'w', driver='GTiff', width=8, height=8, count=6, dtype='uint16',
+                       crs='EPSG:32644', transform=from_origin(500000, 2600000, 45, 45)) as dst:
+        dst.write(np.ones((6, 8, 8), np.uint16))
+    job = {'input_path': f'/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/1707/input/{name}',
+           'output_dir': '/maintenance/ICIGDev/GPUPOC/output/output1707',
+           'weights_cache_dir': '/maintenance/ICIGDev/GPUPOC/input/dqe/imw_runtime/imw_cache', 'cloud_mask': 'none'}
+    seen = {}
+    real = (C.needs_model, C.check, C.prepare)
+    C.needs_model = lambda cfg, sensor, path: True
+    C.check = lambda cfg: (seen.setdefault('weights', cfg.get('weights_cache_dir')), [])[1]
+    C.prepare = lambda cfg, scene, ch, cache, out, sensor, predictor=None: ({}, {'mask': 'm.tif', 'cloud_pct': 1.0})
+    try:
+        info = CF.cloud_mask_for(jd, job, None, os.path.join(jd, 'CLOUDMASKED'))
+    finally:
+        C.needs_model, C.check, C.prepare = real
+    check('cloud filter from a workstation: a server job\'s weights folder is found through the mount its folder is '
+          'opened from (V:\\...\\imw_cache for /maintenance/.../imw_cache)',
+          (os.path.normpath(seen.get('weights') or ''), info.get('sensor')), (os.path.normpath(wd), 'MV'))
+
+
 def truthcheck_files_check(tmp):
     """Point files from any tool (RIVAL CSV) against one truth file, scored
     alike: a file that follows the scene's changing error beats one with a
@@ -7137,6 +7174,7 @@ def main():
         test_worker_cache_safety(tmp)
         test_pair_cache_fast(tmp)
         truthcheck_files_check(tmp)
+        cloudfilter_share_check(tmp)
         test_rival_parity(a.rival)
         test_engine_helpers()
         test_nisar_h5(tmp)
