@@ -228,6 +228,11 @@ and choose the one truth file:
   picked by how well they agree, and the truth only scores the result. The
   log says which: `top 5 by agreement with the other configurations` or
   `top 5 by ground-truth ranking`.
+- **More final points:** `--final-points` sets the sub-tiles, each giving at
+  most one point (tiles outside the image or on sea, cloud or featureless
+  ground give none), so the count grows with it. Several at once read the
+  matches only once: `--final-points 500 1000` writes
+  `RIVAL_FINAL_<band>_<L>px.csv` (500 tiles) and `..._<L>px_n1000.csv`.
 - **Scoring:** at each truth point, each file's error from its points within
   5 km (`--radius-km`; a local plane), else from a robust surface over all its
   points, minus the truth: truth RMSE, how many truth points it reaches, and

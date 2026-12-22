@@ -4563,6 +4563,16 @@ def test_cross_check(tmp):
     check('cross: --rank-by agreement picks the top methods without the truth ranking the folder holds (blind); '
           'auto by it', (runs['auto'], runs['agreement']),
           ('ground-truth ranking', 'agreement with the other configurations'))
+    xo = os.path.join(tmp, 'cross_counts')
+    with contextlib.redirect_stdout(io.StringIO()):
+        rx = X.run(jd, 5, 3, 25.0, 1000.0, working_crs=wkt, cfgs=cfgs, quiet=True, out_dir=xo, final_points=2,
+                   cell_px=[0], rank_by='agreement', extra_final_points=[6]).get('band49', {})
+    check('cross: several sub-tile counts in one run (--final-points 2 6): the first under the usual name, the other '
+          'as _n6, each with its own tiles',
+          (os.path.exists(os.path.join(xo, 'RIVAL_FINAL_band49.csv')),
+           os.path.exists(os.path.join(xo, 'RIVAL_FINAL_band49_n6.csv')),
+           rx.get('final_tiles_n6', 0) >= 6, rx.get('final_points_n6', 0) >= rx.get('final_points', 0)),
+          (True, True, True, True))
     pts, cells = X.cross_check(top, 25000.0, 1000.0, 3)
     err = np.hypot(pts['dE'] - true[0], pts['dN'] - true[1])
     check('cross: every kept point agrees with the true offset (the wrong one is outvoted in each cell)',

@@ -565,14 +565,17 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
         cfgs: Optional[List[Dict]] = None, quiet: bool = False, keep: int = KEEP_PER_CELL,
         out_dir: Optional[str] = None, ranking_csv: Optional[str] = None,
         max_points: int = MAX_FINAL_POINTS, final_points: Optional[int] = None,
-        cell_px=None, rank_by: str = 'auto') -> Dict[str, Dict]:
+        cell_px=None, rank_by: str = 'auto', extra_final_points=None) -> Dict[str, Dict]:
     """Cross-check every channel of an output folder; returns per channel
     {'csv', 'summary', 'configs', 'cells', 'points', 'truth_rmse_m'}.
     out_dir: where its files go (default output_dir); ranking_csv: the truth
     ranking to pick the top configurations by (default output_dir's).
     rank_by: 'auto' -- by that truth ranking when there is one, else by
     agreement; 'agreement' -- never by the truth (a blind pick, e.g. to
-    compare with another tool fairly; the truth then only scores the result)."""
+    compare with another tool fairly; the truth then only scores the result).
+    extra_final_points: more sub-tile counts besides final_points, each its
+    own RIVAL_FINAL_<channel>_<L>px_n<N>.csv (the reading and the cross-check
+    done once)."""
     import automatch_rival as R
     import automatch_truth as T
     if top_n < 2:
@@ -691,6 +694,20 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
                             ['E', 'N', 'dE', 'dN', 'chip']]}, truth, 5000.0)
                         res.update({f'final_truth_rmse_m{sfx}': s['truth_rmse_m'],
                                     f'final_truth_reached{sfx}': s['truth_reached']})
+                    for n_x in [int(v) for v in (extra_final_points or []) if int(v) > 0 and int(v) != final_points]:
+                        fx, tx = final_grid(pool, extent, n_x, covered)     # another tile count, same pool
+                        k = f'{sfx}_n{n_x}'
+                        xpath = os.path.join(out_dir, f'RIVAL_FINAL_{ch}{k}.csv')
+                        R.write_rival_csv(fx, crs, xpath, xpath[:-4] + '_detail.csv')
+                        tx.to_csv(os.path.join(out_dir, f'FINAL_TILES_{ch}{k}.csv'), index=False)
+                        res.update({f'final_csv{k}': xpath, f'final_points{k}': int(len(fx)),
+                                    f'final_tiles{k}': int(len(tx)),
+                                    f'final_tiles_ok{k}': int((tx['status'] == 'ok').sum()) if len(tx) else 0})
+                        if truth is not None and len(fx):
+                            s, _ = T.score_config({'points': fx.assign(chip=fx['source_file'])[
+                                ['E', 'N', 'dE', 'dN', 'chip']]}, truth, 5000.0)
+                            res.update({f'final_truth_rmse_m{k}': s['truth_rmse_m'],
+                                        f'final_truth_reached{k}': s['truth_reached']})
             if truth is not None:
                 s, _ = T.score_config({'points': pts.assign(chip=pts['source_file'])[['E', 'N', 'dE', 'dN', 'chip']]},
                                       truth, 5000.0)
@@ -734,6 +751,15 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
                              f"{res[f'final_truth_reached{sfx}']}/{res['truth_total']})"
                              if res.get(f'final_truth_rmse_m{sfx}') is not None else '')
                           + f" -> {res[f'final_csv{sfx}']}")
+                for n_x in [int(v) for v in (extra_final_points or []) if int(v) > 0 and int(v) != final_points]:
+                    k = f'{sfx}_n{n_x}'
+                    if res.get(f'final_csv{k}'):
+                        print(f"[Cross] {ch}: {L} px, {n_x} sub-tiles: {res[f'final_points{k}']} best points "
+                              f"({res[f'final_tiles_ok{k}']} of {res[f'final_tiles{k}']} tiles have one)"
+                              + (f" (truth RMSE {res[f'final_truth_rmse_m{k}']:.0f} m at "
+                                 f"{res[f'final_truth_reached{k}']}/{res['truth_total']})"
+                                 if res.get(f'final_truth_rmse_m{k}') is not None else '')
+                              + f" -> {res[f'final_csv{k}']}")
             for c in top:
                 print(f"         {c['detector']} + {c['matcher']} {c['ransac']} ({c['sweep']})")
     if summary_rows:
@@ -1080,9 +1106,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help=f'agreement levels: cells of these many working pixels where the top detectors must agree, '
                          f'one best point each, and a final pick from each (default the job\'s cross_cell_px, else '
                          f'{" ".join(map(str, CONSISTENT_CELL_PX))}; 0: off)')
-    ap.add_argument('--final-points', type=int, default=None,
+    ap.add_argument('--final-points', type=int, nargs='+', default=None,
                     help=f'RIVAL_FINAL / RIVAL_BEST_FINAL: one best point per sub-tile of a grid of about this many '
-                         f'over the scene (default the job\'s final_points, else {FINAL_POINTS})')
+                         f'over the scene (default the job\'s final_points, else {FINAL_POINTS}); several, e.g. '
+                         f'500 1000: the first under the usual names, each other as RIVAL_FINAL_<band>_<L>px_n<N>.csv')
     ap.add_argument('--max-points', type=int, default=None,
                     help=f'RIVAL_FINAL_<channel>.csv: at most this many best points over the whole coverage '
                          f'(default the job\'s, else {MAX_FINAL_POINTS}; 0: off)')
@@ -1116,6 +1143,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     SHARE = (a.share_local, a.share_server)
     if a.cell_km is None:
         a.cell_km = 25.0 if a.batch else _job_setting(a.output_dir, 'cross_cell_km', 25.0)
+    extra_fp = list(a.final_points[1:]) if a.final_points else []
+    a.final_points = a.final_points[0] if a.final_points else None
     if a.batch:
         return batch(a.output_dir, a.top, a.min_agree, a.cell_km, a.tolerance_m, a.truth, a.jobs, a.recompute,
                      a.keep, a.max_points, a.final_points, a.cell_px)
@@ -1128,7 +1157,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         res = run(a.output_dir, a.top, a.min_agree, a.cell_km, a.tolerance_m, a.truth, keep=a.keep,
                   max_points=_job_max_points(a.output_dir) if a.max_points is None else a.max_points,
-                  final_points=a.final_points, cell_px=a.cell_px, rank_by=a.rank_by)
+                  final_points=a.final_points, cell_px=a.cell_px, rank_by=a.rank_by, extra_final_points=extra_fp)
         best_finals(a.output_dir, None, a.final_points)
     except ValueError as e:
         print(f'[Cross] {e}')
