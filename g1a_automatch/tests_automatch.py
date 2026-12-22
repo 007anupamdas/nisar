@@ -6046,6 +6046,171 @@ def test_refsubset(tmp):
           [os.path.basename(p) for p in RS.pick(fp, RS.G1A_REGION, 1)], ['LC81500402016314LGN00_B8.tif'])
 
 
+def test_pair_cache_fast(tmp):
+    """The pair cache, fast way: only the reference window read, a block
+    average before the warp when the reference is much finer than the input
+    (k x k), the identity resample of the input skipped, pairs built several at
+    a time. Against the original way: the input crop identical; at k = 1 the
+    reference crop identical; at k > 1 the same grid and nearly the same values;
+    a reference in another CRS too; a pair whose fast path fails is rebuilt the
+    original way; fewer pairs at a time when memory is short."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+    import automatch_engine as E
+    rng = np.random.default_rng(5)
+    crs = 'EPSG:32643'
+    E0, N0 = 500000.0, 2700000.0
+
+    def texture(h, w):
+        from scipy.ndimage import zoom
+        t = np.zeros((h, w), np.float32)
+        for sc in (8, 32, 128):
+            sm = rng.standard_normal((h // sc + 2, w // sc + 2)).astype(np.float32)
+            t += zoom(sm, sc, order=1)[:h, :w] * sc ** 0.5
+        return (t - t.min()) / (t.max() - t.min())
+
+    def write(path, a, tfm, c, nodata=None):
+        with rasterio.open(path, 'w', driver='GTiff', width=a.shape[1], height=a.shape[0], count=1,
+                           dtype=a.dtype, crs=c, transform=tfm, nodata=nodata) as d:
+            d.write(a, 1)
+        return path
+
+    H = W = 3000                                           # 45 km at 15 m
+    t = texture(H, W)
+    yy, xx = np.mgrid[0:H, 0:W]
+    valid = (np.abs((xx - W / 2) * 0.97 + (yy - H / 2) * 0.24) < W * 0.42) & \
+        (np.abs(-(xx - W / 2) * 0.24 + (yy - H / 2) * 0.97) < H * 0.42)
+    a = np.where(valid, t * 20000 + 5000, 0).astype(np.uint16)
+    a[1400:1460, 1400:1460] = 3                            # a block of RIVAL's other fill value
+    ref = write(os.path.join(tmp, 'pc_ref_B8.tif'), a, from_origin(E0, N0, 15.0, 15.0), crs)
+    # the same ground in lon/lat (another CRS than the input's)
+    from rasterio.warp import calculate_default_transform, reproject, Resampling
+    tf, w2, h2 = calculate_default_transform(crs, 'EPSG:4326', W, H, E0, N0 - H * 15, E0 + W * 15, N0)
+    a2 = np.zeros((h2, w2), np.uint16)
+    reproject(a, a2, src_transform=from_origin(E0, N0, 15.0, 15.0), src_crs=crs, dst_transform=tf,
+              dst_crs='EPSG:4326', resampling=Resampling.nearest, src_nodata=0, dst_nodata=0)
+    ref_ll = write(os.path.join(tmp, 'pc_ref_ll_B8.tif'), a2, tf, 'EPSG:4326')
+    hull = E.valid_hull_from_raster(ref, probe_px=1024, extra_nodata=(0, 3))
+
+    def make_input(res):
+        n = int(60000 / res)
+        b = (texture(n, n) * 900 + 50).astype(np.uint16)
+        return write(os.path.join(tmp, f'pc_in_{int(res)}.tif'), b, from_origin(E0 - 7500, N0 + 7500, res, res),
+                     crs, nodata=0)
+
+    def pair(inp, res, fast, r=ref, sub='', target=None):
+        with rasterio.open(inp) as s:
+            foot = box(*s.bounds)
+        s1 = {'tif_path': r, 'utm_crs': crs, 'intersection_utm': foot.intersection(hull.buffer(5000.0)),
+              'ref_clip_utm': hull.intersection(foot.buffer(5000.0)), 'area_km2': 1.0, 'footprint_source': 't'}
+        d = os.path.join(tmp, f'pc_{int(res)}_{int(fast)}{sub}')
+        pre = E.DiskBasedPreprocessor(d, target or res, 1, (0, 3), fast_reference=fast)
+        with rasterio.open(inp) as src:
+            m = pre._clip_single_pair(src, 0.0, s1, 1, 'band1', 'L8', 1)
+        with rasterio.open(m['nisar_path']) as x, rasterio.open(m['s1_path']) as y:
+            return m, x.read(1), x.transform, y.read(1), y.transform
+
+    out = {}
+    for res in (45.0, 180.0, 1170.0):
+        inp = make_input(res)
+        mo, io, ito, ro, rto = pair(inp, res, False)
+        mn, inn, itn, rn, rtn = pair(inp, res, True)
+        same_in = io.shape == inn.shape and ito == itn and np.array_equal(io, inn)
+        same_grid = ro.shape == rn.shape and rto == rtn
+        both = ~np.isnan(ro) & ~np.isnan(rn)
+        nan_diff = float((np.isnan(ro) != np.isnan(rn)).mean()) if same_grid else 1.0
+        rel = float(np.abs(ro[both] - rn[both]).mean() / (np.nanmax(ro) - np.nanmin(ro))) if same_grid else 1.0
+        exact = same_grid and np.array_equal(np.isnan(ro), np.isnan(rn)) and np.allclose(ro[both], rn[both])
+        out[res] = (mn['reference_prereduce'], same_in, same_grid, exact, nan_diff, rel)
+    check('pair cache: the input crop is identical to the original way at every resolution (its identity resample '
+          'skipped), the reference crop on the same grid',
+          all(v[1] and v[2] for v in out.values()), True)
+    check('pair cache: no block average at 3x the reference pixel (45 m on 15 m): the reference crop identical',
+          (out[45.0][0], out[45.0][3]), (1, True))
+    check('pair cache: 12x and 78x: averaged over 3x3 and 19x19 reference pixels before the warp; values within '
+          '0.5 % of the range, the no-data edge within 3 % of the pixels',
+          (out[180.0][0], out[1170.0][0], all(out[r][5] < 0.005 and out[r][4] < 0.03 for r in (180.0, 1170.0))),
+          (3, 19, True))
+    _, _, _, r45, rt45 = pair(make_input(45.0), 45.0, True)
+    c, r_ = ~rt45 * (E0 + 1430 * 15 + 7.5, N0 - 1430 * 15 - 7.5)
+    check('pair cache: pixels of a fill value (3) are no data in the reference crop',
+          bool(np.isnan(r45[int(r_), int(c)])), True)
+    # a reference in lon/lat: the fast way still matches the original way
+    inp = make_input(180.0)
+    _, _, _, ro, rto = pair(inp, 180.0, False, ref_ll, '_ll')
+    mn, _, _, rn, rtn = pair(inp, 180.0, True, ref_ll, '_ll')
+    both = ~np.isnan(ro) & ~np.isnan(rn)
+    check('pair cache: a reference in another CRS (lon/lat): the same grid, values within 0.5 % of the range',
+          (ro.shape == rn.shape and rto == rtn,
+           ro.shape == rn.shape and float(np.abs(ro[both] - rn[both]).mean() / (np.nanmax(ro) - np.nanmin(ro))) < 0.005),
+          (True, True))
+    # another working resolution than the input's: still resampled
+    m90 = pair(make_input(45.0), 45.0, True, sub='_90', target=90.0)[0]
+    check('pair cache: a working resolution other than the input\'s still resamples the input crop (45 m -> 90 m)',
+          abs(m90['xres1'] - 90.0) < 1e-9, True)
+
+    # several at a time; a pair whose fast path fails is rebuilt the original way
+    inp = make_input(180.0)
+    cfg = E.PipelineConfig(target_resolution=180)
+    scene = E.InputScene(inp, cfg)
+    with rasterio.open(inp) as s:
+        foot = box(*s.bounds)
+    refs3 = []
+    for i in range(3):
+        p = os.path.join(tmp, f'pc_ref{i}_B8.tif')
+        if not os.path.exists(p):
+            os.symlink(ref, p) if hasattr(os, 'symlink') else __import__('shutil').copy(ref, p)
+        refs3.append({'tif_path': p, 'utm_crs': crs, 'intersection_utm': foot.intersection(hull.buffer(5000.0)),
+                      'ref_clip_utm': hull.intersection(foot.buffer(5000.0)), 'area_km2': 1.0,
+                      'footprint_source': 't'})
+    real = E.reference_on_grid
+
+    def flaky(path, *a, **k):
+        if path.endswith('pc_ref1_B8.tif'):
+            raise RuntimeError('simulated')
+        return real(path, *a, **k)
+    E.reference_on_grid = flaky
+    try:
+        d = os.path.join(tmp, 'pc_multi')
+        pre = E.DiskBasedPreprocessor(d, 180, 1, (0, 3), workers=3)
+        pairs = pre.create_all_pairs(scene, refs3, 'band1', 'L8', inp, 1, 'k')
+    finally:
+        E.reference_on_grid = real
+    check('pair cache: 3 references 3 at a time give 3 pairs in order; the one whose fast path failed rebuilt the '
+          'original way',
+          ([p['pair_id'] for p in pairs], [p['reference_prereduce'] for p in pairs]), ([1, 2, 3], [3, None, 3]))
+    loaded = E.DiskBasedPreprocessor(d, 180, 1, (0, 3)).load_existing_pairs('k')
+    check('pair cache: the pairs built several at a time are read back by a resumed run',
+          loaded is not None and len(loaded) == 3, True)
+    # memory short: fewer at a time
+    real_mem = E.available_memory
+    E.available_memory = lambda: 4 * 2 ** 30
+    try:
+        n, why = E.DiskBasedPreprocessor(d, 180, 1, (0, 3), workers=4)._n_workers(50, 2 * 2 ** 30)
+    finally:
+        E.available_memory = real_mem
+    check('pair cache: with 4 GB free and 2 GB a pair, one pair at a time (and it says why)',
+          (n, 'GB free' in why), (1, True))
+    # the reference hulls: scanned several at a time, then read from the cache
+    os.environ['AUTOMATCH_REF_CACHE'] = os.path.join(tmp, 'pc_hulls.json')
+    E._HULLS = None
+    calls = []
+    real_scan = E.ReferenceFetcher._scan_valid_footprint
+    E.ReferenceFetcher._scan_valid_footprint = lambda self, q: (calls.append(q), real_scan(self, q))[1]
+    try:
+        f = E.ReferenceFetcher(tmp)
+        scanned = f.prefetch_hulls([r['tif_path'] for r in refs3])
+        again = [f._valid_footprint(r['tif_path']) for r in refs3]
+    finally:
+        E.ReferenceFetcher._scan_valid_footprint = real_scan
+        os.environ.pop('AUTOMATCH_REF_CACHE', None)
+        E._HULLS = None
+    check('refs: the valid-data hulls of the candidates are scanned several at a time, once each, then read from '
+          'the hull cache', (scanned, len(calls), all(h is not None for h in again)), (3, 3, True))
+
+
 def test_worker_cache_safety(tmp):
     """Two GPU workers on one job: the pair folder is built by one at a time
     (the other waits, then reads the cache), and a resume that reruns says
@@ -6885,6 +7050,7 @@ def main():
         test_ref_hull_cache(tmp)
         test_refsubset(tmp)
         test_worker_cache_safety(tmp)
+        test_pair_cache_fast(tmp)
         test_rival_parity(a.rival)
         test_engine_helpers()
         test_nisar_h5(tmp)

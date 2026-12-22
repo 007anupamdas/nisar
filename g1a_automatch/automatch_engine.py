@@ -529,6 +529,12 @@ class PipelineConfig:
     use_disk_cache: bool = True
     cleanup_after_pair: bool = False
     check_existing_pairs: bool = True
+    # The pair cache: references (and the input crops) prepared this many at
+    # a time (0: up to 4, one per CPU), the fast way (only the window read, a
+    # block average before the warp, see REF_PREREDUCE_RATIO); False: one at a
+    # time, the original way (rioxarray, each reference read whole).
+    cache_workers: int = 0
+    fast_reference_prep: bool = True
     use_amp: bool = True
     debug_mode: bool = False
 
@@ -1168,6 +1174,24 @@ class ReferenceFetcher:
     # Backward-compatible name.
     _get_s1_valid_corners = _valid_footprint
 
+    def prefetch_hulls(self, paths: List[str], workers: int = 0) -> int:
+        """Scan the valid-data hulls of these references not yet in the hull
+        cache, several at a time (each thread its own file), into the cache.
+        Returns how many were scanned."""
+        todo = []
+        for p in paths:
+            key = _hull_key(p, self.decimation, self.fill_values)
+            if key is not None and _hull_cache_get(key) is None:
+                todo.append((p, key))
+        n = min(workers or min(4, os.cpu_count() or 1), len(todo))
+        if n < 2:
+            return 0
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=n) as ex:
+            for (p, key), poly in zip(todo, ex.map(lambda t: self._scan_valid_footprint(t[0]), todo)):
+                _hull_cache_put(key, 'none' if poly is None else poly.wkt)
+        return len(todo)
+
     def fetch_overlapping_references(self, footprint: Polygon, working_crs,
                                      max_error_m: float = 0.0) -> List[Dict]:
         """References that can hold the ground under the NISAR swath.
@@ -1196,6 +1220,12 @@ class ReferenceFetcher:
             _as_2d_polygon(foot_grown_utm)))) if max_error_m > 0 else footprint
 
         overlapping_refs = []
+        cands = []
+        for tif_path, rec in sorted(catalog['footprints'].items()):
+            declared = _as_2d_polygon(Polygon(rec['ring'])) if len(rec.get('ring') or []) >= 3 else None
+            if declared is not None and foot_grown_ll.intersects(declared):
+                cands.append(tif_path)
+        self.prefetch_hulls(cands)
         for tif_path, rec in sorted(catalog['footprints'].items()):
             tif_name = os.path.basename(tif_path)
             declared = _as_2d_polygon(Polygon(rec['ring'])) if len(rec.get('ring') or []) >= 3 else None
@@ -1866,14 +1896,237 @@ def pair_cache_key(scene: 'InputScene', channel: str, reference_dir: str,
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
 
+# Reference preparation for the pair cache. A reference (Landsat 8 pan: 15 m)
+# is warped onto the input's grid (45 - 1170 m) with bilinear resampling,
+# whose kernel GDAL widens by the size reduction: each reference pixel is
+# visited about four times, so the warp costs as much at 1170 m as at 45 m,
+# and with ~50 references a job it was most of the cache time. The fast path
+# reads only the window around the crop, at the file's own type and in
+# strips, and first averages k x k reference pixels (k = the reduction /
+# REF_PREREDUCE_RATIO, so the warp still sees at least that many reference
+# pixels per output pixel and smooths as before, its kernel about 1.5 %
+# wider); the warp then uses several CPU threads, and the references are
+# prepared several at a time.
+REF_PREREDUCE_RATIO = 4.0
+CACHE_STRIP_PX = 16_000_000        # reference pixels read at once (memory per worker)
+
+
+class _RetrySlow(Exception):
+    """The fast reference path failed for a pair: rebuild it the original way."""
+
+
+def _ref_valid(a: np.ndarray, nodata, fill_values) -> np.ndarray:
+    """The pixels of a reference strip that are data: finite, not its nodata, not a fill value."""
+    valid = np.isfinite(a) if np.issubdtype(a.dtype, np.floating) else np.ones(a.shape, bool)
+    if nodata is not None and np.isfinite(nodata):
+        valid &= a != nodata
+    for v in fill_values or ():
+        valid &= a != v
+    return valid
+
+
+def _block_sum(a: np.ndarray, k: int, acc) -> np.ndarray:
+    """Sums over k x k blocks (the array's sides multiples of k): over the
+    columns first (small k: k strided additions; large k: a reshape), then
+    over the rows."""
+    R, W = a.shape
+    if k >= 12:
+        cols = a.reshape(R, W // k, k).sum(axis=2, dtype=acc)
+    else:
+        cols = a[:, 0::k].astype(acc)
+        for j in range(1, k):
+            cols += a[:, j::k]
+    out = cols[0::k].copy()
+    for i in range(1, k):
+        out += cols[i::k]
+    return out
+
+
+def _pixel_size_in(src, crs_out) -> float:
+    """A raster's pixel size at its centre, in the units of crs_out (metres)."""
+    t = src.transform
+    cx, cy = src.width / 2.0, src.height / 2.0
+    pts = [t * (cx, cy), t * (cx + 1, cy), t * (cx, cy + 1)]
+    if src.crs is not None and CRS.from_user_input(crs_out) != src.crs:
+        tr = Transformer.from_crs(PJCRS.from_user_input(src.crs.to_wkt()), PJCRS.from_user_input(crs_out),
+                                  always_xy=True)
+        pts = [tr.transform(x, y) for x, y in pts]
+    return min(math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]),
+               math.hypot(pts[2][0] - pts[0][0], pts[2][1] - pts[0][1]))
+
+
+def reference_on_grid(path: str, band: int, fill_values, dst_crs, dst_transform: Affine,
+                      dst_shape: Tuple[int, int], prereduce: bool = True, threads: int = 1,
+                      margin_m: float = 2000.0) -> Tuple[np.ndarray, int]:
+    """One band of a reference warped (bilinear) onto the given grid: float32,
+    NaN where it has no data (its nodata and the fill values). Only the window
+    around the grid is read. Returns (array, k): k x k reference pixels were
+    averaged (data pixels only) before the warp, 1 = none."""
+    from rasterio.windows import Window
+    res = abs(dst_transform.a)
+    h, w = int(dst_shape[0]), int(dst_shape[1])
+    x0, y1 = dst_transform.c, dst_transform.f
+    x1, y0 = x0 + w * res, y1 - h * abs(dst_transform.e)
+    m = max(margin_m, 3.0 * res)
+    with rt.open(path) as src:
+        if band > src.count:
+            raise ValueError(f'reference_band={band} but {os.path.basename(path)} has {src.count} band(s)')
+        if src.crs is None:
+            raise ValueError(f'{os.path.basename(path)} has no CRS')
+        l, b, r, t = transform_bounds(dst_crs, src.crs, x0 - m, y0 - m, x1 + m, y1 + m, densify_pts=21)
+        inv = ~src.transform
+        cs, rs_ = zip(*[inv * (x, y) for x, y in ((l, b), (l, t), (r, b), (r, t))])
+        c0, c1 = max(0, int(math.floor(min(cs)))), min(src.width, int(math.ceil(max(cs))))
+        r0, r1 = max(0, int(math.floor(min(rs_)))), min(src.height, int(math.ceil(max(rs_))))
+        if c1 <= c0 or r1 <= r0:
+            raise ValueError(f'{os.path.basename(path)} does not reach the crop')
+        W, H = c1 - c0, r1 - r0
+        k = 1
+        if prereduce:
+            try:
+                k = max(1, int(res / _pixel_size_in(src, dst_crs) / REF_PREREDUCE_RATIO))
+            except Exception:
+                k = 1
+        Hk, Wk = -(-H // k), -(-W // k)
+        # No reduction (k = 1): an integer band is kept at its own type, its
+        # no-data pixels set to one fill value the warp skips (half the
+        # memory of a float copy, the same result); otherwise float32, NaN.
+        dtype = np.dtype(src.dtypes[band - 1])
+        src_nd = np.nan
+        if k == 1 and dtype.kind in 'ui':
+            cands = [v for v in list(fill_values or ()) + [src.nodata] if v is not None and np.isfinite(v)]
+            info = np.iinfo(dtype)
+            fits = [int(v) for v in cands if float(v).is_integer() and info.min <= v <= info.max]
+            if fits or not cands:
+                src_nd = fits[0] if fits else None
+        native = k == 1 and src_nd is not np.nan
+        small = (np.zeros((Hk, Wk), dtype) if native else np.full((Hk, Wk), np.nan, np.float32))
+        step = max(1, CACHE_STRIP_PX // max(1, W) // k) * k
+        for rr in range(0, H, step):
+            n = min(step, H - rr)
+            a = src.read(band, window=Window(c0, r0 + rr, W, n))
+            valid = _ref_valid(a, src.nodata, fill_values)
+            if k == 1:
+                if native:
+                    if src_nd is not None:
+                        a[~valid] = src_nd
+                    small[rr:rr + n] = a
+                else:
+                    o = a.astype(np.float32)
+                    o[~valid] = np.nan
+                    small[rr:rr + n] = o
+                continue
+            nk = -(-n // k)
+            a *= valid                                 # no-data pixels add nothing
+            if n != nk * k or W != Wk * k:            # the last strip / column: padded with no-data
+                ap = np.zeros((nk * k, Wk * k), a.dtype)
+                ap[:n, :W] = a
+                vp = np.zeros((nk * k, Wk * k), bool)
+                vp[:n, :W] = valid
+                a, valid = ap, vp
+            if a.dtype.kind == 'f':
+                a = np.nan_to_num(a, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+                acc = np.float64
+            elif a.dtype.itemsize <= 2 and k <= 256:  # k*k*65535 fits in 32 bits
+                acc = np.int32 if a.dtype.kind == 'i' else np.uint32
+            else:
+                acc = np.int64 if a.dtype.kind == 'i' else np.uint64
+            s = _block_sum(a, k, acc)
+            cnt = _block_sum(valid.view(np.uint8), k, np.uint32)
+            small[rr // k:rr // k + nk] = np.where(cnt > 0, s / np.maximum(cnt, 1), np.nan)
+        src_t = src.window_transform(Window(c0, r0, W, H)) * Affine.scale(k, k)
+        src_crs = src.crs
+    out = np.full((h, w), np.nan, np.float32)
+    warp_reproject(source=small, destination=out, src_transform=src_t, src_crs=src_crs,
+                   dst_transform=dst_transform, dst_crs=dst_crs, resampling=Resampling.bilinear,
+                   src_nodata=src_nd, dst_nodata=np.nan, num_threads=max(1, int(threads)))
+    return out, k
+
+
+def available_memory() -> Optional[int]:
+    """Bytes of RAM free for new work (None if this system does not say)."""
+    try:
+        import psutil
+        return int(psutil.virtual_memory().available)
+    except Exception:
+        pass
+    try:
+        with open('/proc/meminfo', encoding='ascii', errors='replace') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    if os.name == 'nt':
+        try:
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [('dwLength', ctypes.c_ulong), ('dwMemoryLoad', ctypes.c_ulong),
+                            ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
+                            ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
+                            ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
+                            ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
+            st = _MS()
+            st.dwLength = ctypes.sizeof(_MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return int(st.ullAvailPhys)
+        except Exception:
+            pass
+    return None
+
+
+def pair_memory_estimate(s1_ref: Dict, res: float, input_itemsize: int = 2) -> int:
+    """Bytes one pair of the fast path holds at its peak (the reference window
+    read, its warp copy, the output; the input crop), roughly, from the
+    reference ground to keep and the reference's pixel size."""
+    clip = s1_ref.get('ref_clip_utm') or s1_ref.get('intersection_utm')
+    inter = s1_ref.get('intersection_utm') or clip
+    try:
+        with rt.open(s1_ref['tif_path']) as src:
+            px = _pixel_size_in(src, s1_ref['utm_crs'])
+            item = np.dtype(src.dtypes[0]).itemsize
+    except Exception:
+        px, item = res / 3.0, 2
+    m = max(2000.0, 3.0 * res)
+    x0, y0, x1, y1 = clip.bounds
+    win = (x1 - x0 + 2 * m) * (y1 - y0 + 2 * m) / max(px * px, 1e-6)
+    out = (x1 - x0) * (y1 - y0) / max(res * res, 1e-6)
+    k = max(1, int(res / max(px, 1e-6) / REF_PREREDUCE_RATIO))
+    if k == 1:
+        ref_b = win * (2 * item + 1)
+    else:
+        ref_b = min(win, CACHE_STRIP_PX) * 15 + win / (k * k) * 8
+    a0, b0, a1, b1 = inter.bounds
+    inp_b = (a1 - a0) * (b1 - b0) / max(res * res, 1e-6) * input_itemsize * 3
+    return int(ref_b + out * 9 + inp_b + 64e6)
+
+
 class DiskBasedPreprocessor:
     def __init__(self, temp_dir: str, target_resolution: Optional[int] = None,
-                 reference_band: int = 1, fill_values: Tuple = (0, 3)):
+                 reference_band: int = 1, fill_values: Tuple = (0, 3), workers: int = 0,
+                 fast_reference: bool = True):
         self.temp_dir = temp_dir
         self.target_resolution = target_resolution
         self.reference_band = int(reference_band or 1)
         self.fill_values = tuple(fill_values or ())
+        self.workers = int(workers or 0)           # pairs prepared at once (0: up to 4, one per CPU)
+        self.fast_reference = bool(fast_reference)
+        self.threads = 1                           # CPU threads per warp
         os.makedirs(temp_dir, exist_ok=True)
+
+    def _n_workers(self, n_pairs: int, per_pair_bytes: int = 0) -> Tuple[int, str]:
+        """Pairs prepared at once: the configured number, else up to 4 (one
+        per CPU); fewer when the free memory would not hold that many."""
+        cpus = os.cpu_count() or 1
+        want = max(1, min(self.workers if self.workers > 0 else min(4, cpus), n_pairs))
+        avail = available_memory()
+        if want > 1 and avail and per_pair_bytes > 0:
+            fit = max(1, int(0.6 * avail // per_pair_bytes))
+            if fit < want:
+                return fit, (f'{fit} at a time (each pair holds about {per_pair_bytes / 2 ** 30:.1f} GB; '
+                             f'{avail / 2 ** 30:.0f} GB free)')
+        return want, ''
 
     def _clip_single_pair(
         self,
@@ -1884,7 +2137,13 @@ class DiskBasedPreprocessor:
         nisar_pol: str,
         s1_ref_tag: str,
         band_index: int = 1,
+        fallback: bool = True,
     ) -> Optional[Dict]:
+        """Crop the input and one reference onto a shared grid and save both
+        (pairNNN_nisar.tif, pairNNN_s1.tif, pairNNN_meta.json). None if the
+        pair fails. With fallback=False a failure of the fast reference path
+        raises _RetrySlow instead (the caller rebuilds the pair the original
+        way, outside its worker threads)."""
         try:
             intersection_utm = s1_ref['intersection_utm']
             utm_crs = s1_ref['utm_crs']
@@ -1910,55 +2169,41 @@ class DiskBasedPreprocessor:
                 scale = src_res / self.target_resolution
                 src_res_y = abs(nisar_src.transform.e)
                 scale_y = src_res_y / self.target_resolution
-                new_h = max(1, int(nisar_arr.shape[1] * scale_y))
-                new_w = max(1, int(nisar_arr.shape[2] * scale))
-                new_transform = from_origin(
-                    nisar_transform.c,
-                    nisar_transform.f,
-                    self.target_resolution,
-                    self.target_resolution,
-                )
+                # At the input's own pixel size (the usual case: the working
+                # resolution is the native one) the resample is an identity:
+                # the crop is kept as it is.
+                same = (abs(scale - 1.0) < 1e-6 and abs(scale_y - 1.0) < 1e-6
+                        and nisar_transform.b == 0 and nisar_transform.d == 0)
+                if not same:
+                    new_h = max(1, int(nisar_arr.shape[1] * scale_y))
+                    new_w = max(1, int(nisar_arr.shape[2] * scale))
+                    new_transform = from_origin(
+                        nisar_transform.c,
+                        nisar_transform.f,
+                        self.target_resolution,
+                        self.target_resolution,
+                    )
 
-                resampled = np.zeros((nisar_arr.shape[0], new_h, new_w), dtype=nisar_arr.dtype)
-                warp_reproject(
-                    source=nisar_arr,
-                    destination=resampled,
-                    src_transform=nisar_transform,
-                    src_crs=nisar_src.crs,
-                    dst_transform=new_transform,
-                    dst_crs=nisar_src.crs,
-                    resampling=Resampling.lanczos,
-                    src_nodata=nisar_nodata_val,
-                    dst_nodata=nisar_nodata_val,
-                )
-                nisar_arr = resampled
-                nisar_transform = new_transform
+                    resampled = np.zeros((nisar_arr.shape[0], new_h, new_w), dtype=nisar_arr.dtype)
+                    warp_reproject(
+                        source=nisar_arr,
+                        destination=resampled,
+                        src_transform=nisar_transform,
+                        src_crs=nisar_src.crs,
+                        dst_transform=new_transform,
+                        dst_crs=nisar_src.crs,
+                        resampling=Resampling.lanczos,
+                        src_nodata=nisar_nodata_val,
+                        dst_nodata=nisar_nodata_val,
+                        num_threads=max(1, self.threads),
+                    )
+                    nisar_arr = resampled
+                    nisar_transform = new_transform
 
-            s1 = rxr.open_rasterio(s1_ref['tif_path'], masked=True)
-            n_bands = int(s1.sizes.get('band', 1))
-            if self.reference_band > n_bands:
-                raise ValueError(f'reference_band={self.reference_band} but '
-                                 f'{os.path.basename(s1_ref["tif_path"])} has {n_bands} band(s)')
-            s1 = s1.isel(band=[self.reference_band - 1]).astype('float32')
-            # Declared nodata is already NaN (masked=True); RIVAL's fill values
-            # join it so reprojection cannot blend fill into valid edge pixels.
-            if self.fill_values:
-                s1 = s1.where(~s1.isin(list(self.fill_values)))
-            s1.rio.write_nodata(np.nan, encoded=False, inplace=True)
-            s1_nodata_val = np.nan
-
-            # Crop in the reference's own CRS before reprojecting: reprojecting
-            # a whole S1 scene only to clip most of it away was the slowest
-            # step of preprocessing.
             ref_clip_utm = s1_ref.get('ref_clip_utm') or intersection_utm
-            try:
-                minx, miny, maxx, maxy = ref_clip_utm.buffer(2000.0).bounds
-                s1 = s1.rio.clip_box(minx, miny, maxx, maxy, crs=utm_crs)
-            except Exception as e:
-                print(f'[Preprocessor] pre-crop skipped for pair {pair_id}: {e}')
 
-            # Reproject onto a grid SNAPPED to the input pixel grid (same
-            # origin modulo one pixel). With an arbitrary sub-pixel phase
+            # The reference goes onto a grid SNAPPED to the input pixel grid
+            # (same origin modulo one pixel). With an arbitrary sub-pixel phase
             # between the two grids, integer-precision keypoints quantise the
             # measured offset to one of two values straddling the truth.
             res = self.target_resolution or abs(nisar_transform.a)
@@ -1968,21 +2213,23 @@ class DiskBasedPreprocessor:
             ay1 = gy0 + math.ceil((maxy - gy0) / res) * res
             out_w = max(1, int(math.ceil((maxx - ax0) / res)))
             out_h = max(1, int(math.ceil((ay1 - miny) / res)))
-            reproj_kwargs = {
-                'dst_crs': utm_crs,
-                'nodata': s1_nodata_val,
-                'resampling': Resampling.bilinear,
-                'shape': (out_h, out_w),
-                'transform': Affine(res, 0.0, ax0, 0.0, -res, ay1),
-            }
+            grid = Affine(res, 0.0, ax0, 0.0, -res, ay1)
 
-            s1_utm = s1.rio.reproject(**reproj_kwargs)
-            s1_cropped = s1_utm.rio.clip(
-                [mapping(ref_clip_utm)],
-                crs=utm_crs,
-                all_touched=True,
-                drop=True,
-            ).compute()
+            s1_out = os.path.join(self.temp_dir, f'pair{pair_id:03d}_s1.tif')
+            s1_nodata_val = np.nan
+            k_ref = None
+            if self.fast_reference:
+                try:
+                    k_ref = self._reference_fast(s1_ref['tif_path'], utm_crs, grid, (out_h, out_w),
+                                                 ref_clip_utm, s1_out)
+                except Exception as e:
+                    if not fallback:
+                        raise _RetrySlow(str(e)) from e
+                    print(f'[Preprocessor] pair {pair_id}: fast reference path failed ({type(e).__name__}: {e}) '
+                          f'-- the original way')
+            if k_ref is None:
+                self._reference_xarray(s1_ref, utm_crs, intersection_utm, ref_clip_utm, grid, (out_h, out_w),
+                                       pair_id, s1_out)
 
             nisar_out = os.path.join(self.temp_dir, f'pair{pair_id:03d}_nisar.tif')
             nisar_meta = nisar_src.meta.copy()
@@ -2001,19 +2248,9 @@ class DiskBasedPreprocessor:
             with rt.open(nisar_out, 'w', **nisar_meta) as dst:
                 dst.write(nisar_arr)
 
-            s1_out = os.path.join(self.temp_dir, f'pair{pair_id:03d}_s1.tif')
-            s1_cropped.rio.write_nodata(s1_nodata_val, inplace=True)
-            s1_cropped.rio.to_raster(
-                s1_out,
-                driver='GTiff',
-                BIGTIFF='IF_SAFER',
-                TILED='YES',
-                BLOCKXSIZE=512,
-                BLOCKYSIZE=512,
-            )
-
             nisar_res = abs(nisar_transform.a)
-            s1_res = abs(float(s1_cropped.rio.resolution()[0]))
+            with rt.open(s1_out) as s1src:
+                s1_res = abs(float(s1src.transform.a))
             scale_factor = nisar_res / s1_res
 
             # Crop origin in ORIGINAL H5 pixels (row = scan, col = pix).
@@ -2027,6 +2264,7 @@ class DiskBasedPreprocessor:
                 's1_source': s1_ref['tif_path'],
                 'reference_path': s1_ref['tif_path'],
                 'reference_band': self.reference_band,
+                'reference_prereduce': k_ref,
                 'footprint_source': s1_ref.get('footprint_source'),
                 'pair_id': pair_id,
                 'utm_crs': str(utm_crs),
@@ -2062,17 +2300,67 @@ class DiskBasedPreprocessor:
             with open(meta_out, 'w') as f:
                 json.dump(pair_meta, f, indent=2)
 
-            del s1, s1_utm, s1_cropped, nisar_arr, nisar_transform, nisar_meta
-            xr.backends.file_manager.FILE_CACHE.clear()
-            gc.collect()
-
+            del nisar_arr, nisar_transform, nisar_meta
             print(f'[Preprocessor] Pair {pair_id}: metadata saved -> {meta_out}')
             return pair_meta
 
+        except _RetrySlow:
+            raise
         except Exception as e:
             print(f'[Preprocessor] ERROR in pair {pair_id}: {e}')
             traceback.print_exc()
             return None
+
+    def _reference_fast(self, tif_path: str, utm_crs, grid: Affine, shape: Tuple[int, int], ref_clip_utm,
+                        s1_out: str) -> int:
+        """The reference crop the fast way (reference_on_grid), clipped to the
+        reference ground to keep (pixels it touches) and cropped to them, as
+        the original path did. Returns the block size averaged before the warp."""
+        from rasterio.features import geometry_mask
+        arr, k = reference_on_grid(tif_path, self.reference_band, self.fill_values, utm_crs, grid, shape,
+                                   prereduce=True, threads=self.threads)
+        inside = geometry_mask([mapping(ref_clip_utm)], out_shape=arr.shape, transform=grid, invert=True,
+                               all_touched=True)
+        if not inside.any():
+            raise ValueError('the reference ground to keep covers no pixel of the grid')
+        arr[~inside] = np.nan
+        rows, cols = np.where(inside.any(axis=1))[0], np.where(inside.any(axis=0))[0]
+        arr = arr[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+        tfm = grid * Affine.translation(int(cols[0]), int(rows[0]))
+        with rt.open(s1_out, 'w', driver='GTiff', height=arr.shape[0], width=arr.shape[1], count=1,
+                     dtype='float32', crs=utm_crs, transform=tfm, nodata=np.nan, BIGTIFF='IF_SAFER',
+                     TILED='YES', BLOCKXSIZE=512, BLOCKYSIZE=512) as dst:
+            dst.write(arr, 1)
+        return int(k)
+
+    def _reference_xarray(self, s1_ref: dict, utm_crs, intersection_utm, ref_clip_utm, grid: Affine,
+                          shape: Tuple[int, int], pair_id: int, s1_out: str) -> None:
+        """The reference crop the original way (rioxarray, the whole band read)."""
+        s1 = rxr.open_rasterio(s1_ref['tif_path'], masked=True)
+        n_bands = int(s1.sizes.get('band', 1))
+        if self.reference_band > n_bands:
+            raise ValueError(f'reference_band={self.reference_band} but '
+                             f'{os.path.basename(s1_ref["tif_path"])} has {n_bands} band(s)')
+        s1 = s1.isel(band=[self.reference_band - 1]).astype('float32')
+        # Declared nodata is already NaN (masked=True); RIVAL's fill values
+        # join it so reprojection cannot blend fill into valid edge pixels.
+        if self.fill_values:
+            s1 = s1.where(~s1.isin(list(self.fill_values)))
+        s1.rio.write_nodata(np.nan, encoded=False, inplace=True)
+        try:
+            minx, miny, maxx, maxy = ref_clip_utm.buffer(2000.0).bounds
+            s1 = s1.rio.clip_box(minx, miny, maxx, maxy, crs=utm_crs)
+        except Exception as e:
+            print(f'[Preprocessor] pre-crop skipped for pair {pair_id}: {e}')
+        s1_utm = s1.rio.reproject(dst_crs=utm_crs, nodata=np.nan, resampling=Resampling.bilinear,
+                                  shape=tuple(shape), transform=grid)
+        s1_cropped = s1_utm.rio.clip([mapping(ref_clip_utm)], crs=utm_crs, all_touched=True, drop=True).compute()
+        s1_cropped.rio.write_nodata(np.nan, inplace=True)
+        s1_cropped.rio.to_raster(s1_out, driver='GTiff', BIGTIFF='IF_SAFER', TILED='YES', BLOCKXSIZE=512,
+                                 BLOCKYSIZE=512)
+        del s1, s1_utm, s1_cropped
+        xr.backends.file_manager.FILE_CACHE.clear()
+        gc.collect()
 
     def create_all_pairs(
         self,
@@ -2091,35 +2379,93 @@ class DiskBasedPreprocessor:
             except OSError:
                 pass
 
-        disk_pairs = []
-        nisar_src = scene.open_working(channel_path)
+        t0 = time.time()
+        n = len(s1_references)
+        probe = scene.open_working(channel_path)
         try:
-            nodata = nisar_src.nodata
+            nodata = probe.nodata
             nisar_nodata_val = nodata if nodata is not None and np.isfinite(nodata) else 0.0
-            print(
-                f'[Preprocessor] {scene.name} {nisar_pol}: {nisar_src.width}x{nisar_src.height}, '
-                f'res={abs(nisar_src.transform.a):.2f}, nodata={nisar_nodata_val}, ref={s1_ref_tag}'
-            )
-            for idx, s1_ref in enumerate(s1_references, start=1):
-                report('preprocess', pol=nisar_pol, done=idx - 1, total=len(s1_references))
-                pair = self._clip_single_pair(
-                    nisar_src, nisar_nodata_val, s1_ref, idx, nisar_pol, s1_ref_tag, band_index
-                )
-                if pair:
-                    pair['nisar_input'] = scene.raster_path
-                    pair['nisar_met'] = scene.info.get('met_path')
-                    pair['scene_name'] = scene.name
-                    pair['cache_key'] = cache_key
-                    with open(os.path.join(self.temp_dir, f'pair{idx:03d}_meta.json'), 'w') as f:
-                        json.dump(pair, f, indent=2)
-                    disk_pairs.append(pair)
-
-                gc.collect()
-                xr.backends.file_manager.FILE_CACHE.clear()
-                print(f'[Memory] Pair {idx} done, cache cleared')
+            in_res = abs(probe.transform.a)
+            in_item = np.dtype(probe.dtypes[min(max(0, int(band_index) - 1), probe.count - 1)]).itemsize
+            in_desc = f'{probe.width}x{probe.height}'
         finally:
-            nisar_src.close()
-        report('preprocess', pol=nisar_pol, done=len(s1_references), total=len(s1_references))
+            under = getattr(probe, 'src_dataset', None)
+            probe.close()
+            if under is not None:
+                try:
+                    under.close()
+                except Exception:
+                    pass
+        workers, why = 1, ''
+        if self.fast_reference and n > 1:
+            res = float(self.target_resolution or in_res)
+            per = max((pair_memory_estimate(r, res, in_item) for r in s1_references), default=0)
+            workers, why = self._n_workers(n, per)
+        self.threads = max(1, (os.cpu_count() or 1) // workers)
+        print(
+            f'[Preprocessor] {scene.name} {nisar_pol}: {in_desc}, '
+            f'res={in_res:.2f}, nodata={nisar_nodata_val}, ref={s1_ref_tag}; '
+            f'{n} reference(s), {why or f"{workers} at a time"}'
+        )
+
+        def one(idx: int, fallback: bool) -> Optional[Dict]:
+            src = scene.open_working(channel_path)      # a handle per thread
+            try:
+                return self._clip_single_pair(src, nisar_nodata_val, s1_references[idx - 1], idx, nisar_pol,
+                                              s1_ref_tag, band_index, fallback=fallback)
+            finally:
+                under = getattr(src, 'src_dataset', None)   # a warped view: its file too
+                src.close()
+                if under is not None:
+                    try:
+                        under.close()
+                    except Exception:
+                        pass
+
+        results: Dict[int, Optional[Dict]] = {}
+        serial = list(range(1, n + 1))
+        if workers > 1:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            serial = []
+            report('preprocess', pol=nisar_pol, done=0, total=n)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = {ex.submit(one, idx, False): idx for idx in range(1, n + 1)}
+                for done, fut in enumerate(as_completed(futs), start=1):
+                    idx = futs[fut]
+                    try:
+                        results[idx] = fut.result()
+                    except _RetrySlow as e:
+                        print(f'[Preprocessor] pair {idx}: fast reference path failed ({e}) -- rebuilt the '
+                              f'original way after the others')
+                        serial.append(idx)
+                    except Exception as e:
+                        print(f'[Preprocessor] ERROR in pair {idx}: {e}')
+                        results[idx] = None
+                    report('preprocess', pol=nisar_pol, done=done, total=n)
+        for idx in sorted(serial):
+            report('preprocess', pol=nisar_pol, done=idx - 1 if workers == 1 else n - len(serial), total=n)
+            results[idx] = one(idx, True)
+            gc.collect()
+            xr.backends.file_manager.FILE_CACHE.clear()
+            print(f'[Memory] Pair {idx} done, cache cleared')
+
+        disk_pairs = []
+        for idx in sorted(results):
+            pair = results[idx]
+            if pair:
+                pair['nisar_input'] = scene.raster_path
+                pair['nisar_met'] = scene.info.get('met_path')
+                pair['scene_name'] = scene.name
+                pair['cache_key'] = cache_key
+                with open(os.path.join(self.temp_dir, f'pair{idx:03d}_meta.json'), 'w') as f:
+                    json.dump(pair, f, indent=2)
+                disk_pairs.append(pair)
+        report('preprocess', pol=nisar_pol, done=n, total=n)
+        ks = sorted({p.get('reference_prereduce') for p in disk_pairs if p.get('reference_prereduce')})
+        print(f'[Preprocessor] {len(disk_pairs)} of {n} pair(s) in {(time.time() - t0) / 60:.1f} min '
+              f'({workers} at a time, {self.threads} thread(s) per warp'
+              + (f'; references averaged over {"/".join(f"{k}x{k}" for k in ks)} pixels before the warp'
+                 if any(k > 1 for k in ks) else '') + ')')
         return disk_pairs
 
     def load_existing_pairs(self, cache_key: Optional[str] = None) -> Optional[list]:
@@ -5860,7 +6206,9 @@ class AutoMatchPipeline:
 
         cfg_for_key = PipelineConfig(**{**asdict(cfg), 'reference_band': ref_band})
         key = pair_cache_key(scene, channel, ref_dir, cfg_for_key)
-        pre = DiskBasedPreprocessor(pair_dir, target_res, ref_band, cfg.reference_fill_values)
+        pre = DiskBasedPreprocessor(pair_dir, target_res, ref_band, cfg.reference_fill_values,
+                                    workers=getattr(cfg, 'cache_workers', 0),
+                                    fast_reference=getattr(cfg, 'fast_reference_prep', True))
 
         with _dir_lock(pair_dir):      # parallel GPU workers: one builds the pairs, the other then reads them
             return self._load_or_build_pairs(cfg, scene, channel, ref_dir, tag, base_cache, pre, key)

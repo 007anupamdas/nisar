@@ -880,6 +880,8 @@ DEFAULT_JOB: Dict = {
     'output_dir': '',
     'temp_dir': '',              # default <output_dir>/_cache
     'temp_per_product': False,   # True: the cache in <temp_dir>/<product name>/ (input folder + file name)
+    'cache_workers': 0,          # references prepared at once for the pair cache (0: up to 4, one per CPU)
+    'fast_reference_prep': True,  # the pair cache the fast way (window read, block average); False: the original
     'resume': True,              # reuse sweep points finished with identical settings
 
     # algorithms (kornia first; imcui only for algorithms kornia lacks)
@@ -1763,6 +1765,8 @@ def _config_for(job: Dict, win: int, nf: Optional[int], res: float, out_dir: str
         consensus_model=job['consensus_model'], consensus_surface_degree=job['consensus_surface'],
         save_match_images=job['save_match_images'], weights_cache_dir=job['weights_cache_dir'],
         nisar_band=job['nisar_band'], nisar_frequency=job['nisar_frequency'],
+        cache_workers=int(job.get('cache_workers') or 0),
+        fast_reference_prep=bool(job.get('fast_reference_prep', True)),
     )
     cfg.num_features = nf if nf else cfg.compute_num_features(win)
     return cfg
@@ -1780,7 +1784,9 @@ _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_
                         'keypoint_test_per_mp',  # what it changes (window sizes, keypoint counts) is in the key
                         'interior_skip_share',  # earlier results (with those windows) stay valid: their matches there
                                                 # are left out when read
-                        'temp_per_product'}     # where the cache is, not what is in it
+                        'temp_per_product',     # where the cache is, not what is in it
+                        'cache_workers', 'fast_reference_prep'}   # how the pair cache is built (pairs on disk
+                                                                  # are reused whatever these say)
 # (the interior filter only leaves matches out when they are read: a finished
 # sweep point is reused and its matches read again through the filter)
 

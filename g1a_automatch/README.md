@@ -533,6 +533,40 @@ of building pairs. Copy the region once:
   (`AUTOMATCH_REF_CACHE` to move it), shared by every job, channel, window
   size and GPU worker.
 
+### Building the pairs (the cache)
+
+Each reference that meets the scene is cropped and warped onto the input's
+grid, beside a crop of the input (`_cache/.../pairNNN_s1.tif`,
+`pairNNN_nisar.tif`). With ~50 Landsat pan references (15 m) a job, this was
+the longest step of ML, HV and HS jobs: GDAL's bilinear warp widens its
+kernel by the size reduction, so every 15 m pixel was visited about four
+times, at 1170 m as much as at 45 m. The pairs are now built faster, with
+the same grid:
+
+- **Only the window** of the reference around the crop is read, at its own
+  data type, in strips (each reference was read whole, as float, before).
+- **A block average first** when the reference is much finer than the
+  input: k x k reference pixels (k = the reduction / 4: 3x3 for HS, 5x5
+  for HV, 19x19 for ML; none for MV) are averaged, data pixels only, then
+  the same bilinear warp. The kernel is about 1.5 % wider; on test scenes the
+  values agree with the original way within 0.1 % of their range. At no
+  reduction (MV) the crop is the same, pixel for pixel.
+- **The input crop** is no longer resampled onto its own grid (an
+  identity, ~4 s a pair at 45 m); it is the same, pixel for pixel.
+- **Several references at a time** (up to 4, one per CPU; fewer when the
+  free memory would not hold them), the warp on the remaining CPU threads.
+  The valid-data outlines of references not yet in the hull cache are
+  scanned several at a time too.
+- On a 4-CPU test machine, 8 references took 6 s instead of 61 s (HV,
+  315 m), 5 s instead of 64 s (ML, 1170 m) and 21 s instead of 110 s (MV,
+  45 m).
+
+The log says how long it took: `[Preprocessor] 54 of 54 pair(s) in 0.6 min
+(4 at a time, ...)`. A resumed job reuses pairs built the original way.
+`cache_workers` (0: automatic) sets how many at a time, and
+`fast_reference_prep: false` goes back to the original way (one at a time,
+each reference read whole).
+
 ## Output → RIVAL
 
 ```
