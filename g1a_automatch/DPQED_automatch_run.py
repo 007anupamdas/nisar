@@ -239,6 +239,13 @@ class RunWindow(QtWidgets.QMainWindow):
                                 'counts only where the top detectors agree (error from top Y), the best keypoint of '
                                 'each is kept; the refined points are picked among these, the most agreeing and '
                                 'tightest first. 0: off')
+        self.subcell = QtWidgets.QLineEdit('')
+        self.subcell.setMaximumWidth(70)
+        self.subcell.setPlaceholderText('off')
+        self.subcell.setToolTip('Sub-cells (windows larger than them, e.g. MV\'s 1024 px): each window also judged in '
+                                'cells of this many pixels, written as an extra RANSAC variant (<method>-sc512) the '
+                                'cross-check may pick. Empty or 0: off, as in every benchmark job the presets were '
+                                'ranked on')
         self.cloud = QtWidgets.QCheckBox('mask clouds')
         self.cloud.setChecked(True)
         self.cloud.setToolTip('By the sensor: MV OmniCloudMask on bands 5, 4, 6 (needs it installed); HV VNIR, '
@@ -255,7 +262,8 @@ class RunWindow(QtWidgets.QMainWindow):
         h = QtWidgets.QHBoxLayout()
         for label, wid in (('Sensor', self.sensor), ('Preset', self.mode), ('Band(s)', self.bands), ('Max error (no truth)', self.max_err),
                            ('Detectors: top', self.top_n), ('error from top', self.agree),
-                           ('Agreement cells', self.cell_px), ('Refined points', self.final_points),
+                           ('Agreement cells', self.cell_px), ('Sub-cells', self.subcell),
+                           ('Refined points', self.final_points),
                            ('Device', self.device)):
             h.addWidget(QtWidgets.QLabel(label))
             h.addWidget(wid)
@@ -280,9 +288,10 @@ class RunWindow(QtWidgets.QMainWindow):
                                  'then top 20 with 5. A step passes when the cross-check is reliable and the final '
                                  'points fill 80 % of the sub-tiles. One cache: each step only adds detectors. Each '
                                  'step into <output>/auto_topN_agreeK; the outcome in AUTO_PRESET.txt')
-        self.btn_all.setToolTip('fastest, fast, medium, then slow, into <output>/fastest, /fast, /medium, /slow, '
-                                'sharing one cache (the cache folder, else <output>/_cache): references, pairs and the cloud '
-                                'mask are made once, and a detector one preset ran is reused by the next')
+        self.btn_all.setToolTip('The presets from fastest up to the one chosen under Preset (slow: all four), one '
+                                'after the other into <output>/fastest, /fast, /medium, /slow, sharing one cache (the '
+                                'cache folder, else <output>/_cache): references, pairs and the cloud mask are made '
+                                'once, and a detector one preset ran is reused by the next')
         self.btn_truth = QtWidgets.QPushButton('Compare with truth')
         self.btn_truth.setToolTip('Score the finished run(s) in the output folder (also its auto steps / tiers) '
                                   'against the truth file, without running them again: TRUTH_RANKING, the final '
@@ -312,7 +321,7 @@ class RunWindow(QtWidgets.QMainWindow):
                                    'added (input, output, band, preset, ...)')
         hq = QtWidgets.QHBoxLayout()
         self.queue_what = QtWidgets.QComboBox()
-        self.queue_what.addItems(['Run', 'Run auto', 'Run all 4 tiers'])
+        self.queue_what.addItems(['Run', 'Run auto', 'Run tiers up to the preset', 'Run all 4 tiers'])
         self.btn_q_add = QtWidgets.QPushButton('Add to queue')
         self.btn_q_add.setToolTip('Queue a run of the settings as they are now; then change them for the next one')
         self.btn_q_remove = QtWidgets.QPushButton('Remove')
@@ -396,7 +405,17 @@ class RunWindow(QtWidgets.QMainWindow):
     def current_sensor(self) -> str:
         return self.sensor.currentText() if self.sensor.currentIndex() > 0 else P.sensor_of(self.input.text())
 
+    def tiers_up_to(self, upto: str = '') -> list:
+        """The presets from fastest up to and including upto (default: the one chosen)."""
+        modes = list(P.MODES)
+        upto = upto or self.mode.currentText()
+        return modes[:modes.index(upto) + 1] if upto in modes else modes
+
     def refresh(self, *_):
+        if hasattr(self, 'btn_all'):
+            t = self.tiers_up_to()
+            self.btn_all.setText('Run all 4 tiers' if len(t) == len(P.MODES) else
+                                 'Run fastest only' if len(t) == 1 else f'Run {len(t)} tiers: fastest to {t[-1]}')
         s = self.current_sensor()
         if s in self.presets:
             m = self.mode.currentText()
@@ -404,6 +423,7 @@ class RunWindow(QtWidgets.QMainWindow):
             if s != getattr(self, '_shown_sensor', None) or m != getattr(self, '_shown_mode', None):     # the preset's own numbers, until changed here
                 self.top_n.setValue(int(p.get('top_n', 5) or 5))
                 self.agree.setValue(int(p.get('agree', 3) or 3))
+                self.subcell.setText(', '.join(str(int(v)) for v in (p.get('subcell_px') or []) if int(v) > 0))
                 self._shown_sensor, self._shown_mode = s, m
             self.summary.setText(f'<b>{s} preset, {m}</b> ({P.BASIS})<br>' + P.describe(p).replace('\n', '<br>'))
         else:
@@ -433,6 +453,7 @@ class RunWindow(QtWidgets.QMainWindow):
                            agree=(top_agree[1] if top_agree else None if mode else self.agree.value()),
                            mode=mode or self.mode.currentText(), final_points=self.final_points.value(),
                            cell_px=P.parse_levels(self.cell_px.text()),
+                           subcell_px=[v for v in P.parse_levels(self.subcell.text()) if v > 0],
                            cloud_conf=self.cloud_conf.value() if self.cloud.isChecked() else None,
                            temp_dir=self.cache_dir())
         if self.cache.text().strip():                 # <cache>/<product name>/
@@ -460,14 +481,15 @@ class RunWindow(QtWidgets.QMainWindow):
         self._auto_log = []
         self.start('run', step)
 
-    def run_all(self):
-        """The three presets one after the other (their own top X / Y), each
+    def run_all(self, upto: str = ''):
+        """The presets from fastest up to the chosen one (upto: that one, e.g.
+        'slow' for all four), one after the other (their own top X / Y), each
         into its own subfolder, one cache: the later ones reuse what the
         earlier ones made."""
         if self.proc is not None:
             return
         try:
-            jobs = [(m, self.job(m, m.replace(' ', '_'))) for m in P.MODES]
+            jobs = [(m, self.job(m, m.replace(' ', '_'))) for m in self.tiers_up_to(upto)]
         except ValueError as e:
             self.warn(str(e))
             return
@@ -755,6 +777,7 @@ class RunWindow(QtWidgets.QMainWindow):
                 'bands': self.bands.text(), 'crispest': self.crispest.isChecked(), 'max_err': self.max_err.value(),
                 'device': self.device.currentText(), 'top_n': self.top_n.value(), 'agree': self.agree.value(),
                 'final_points': self.final_points.value(), 'cell_px': self.cell_px.text(),
+                'subcell_px': self.subcell.text(),
                 'cloud': self.cloud.isChecked(), 'cloud_conf': self.cloud_conf.value()}
 
     def set_fields(self, f: dict):
@@ -772,6 +795,7 @@ class RunWindow(QtWidgets.QMainWindow):
         self.agree.setValue(int(f.get('agree', self.agree.value())))
         self.final_points.setValue(int(f.get('final_points', self.final_points.value())))
         self.cell_px.setText(f.get('cell_px', self.cell_px.text()))
+        self.subcell.setText(str(f.get('subcell_px', self.subcell.text())))
         self.cloud.setChecked(bool(f.get('cloud', True)))
         self.cloud_conf.setValue(float(f.get('cloud_conf', 0.7)))
 
@@ -797,7 +821,7 @@ class RunWindow(QtWidgets.QMainWindow):
         try:
             if what == 'Run auto':
                 self.auto_job(0)
-            elif what == 'Run all 4 tiers':
+            elif what in ('Run all 4 tiers', 'Run tiers up to the preset'):
                 self.job('fastest', 'fastest')
             else:
                 self.job()
@@ -911,7 +935,8 @@ class RunWindow(QtWidgets.QMainWindow):
         self.set_fields(e['fields'])
         self.log.appendPlainText(f"--- queue: {e['what']} of {e['fields'].get('input')} "
                                  f"({len(self._wq)} more queued)")
-        {'Run auto': self.run_auto, 'Run all 4 tiers': self.run_all}.get(e['what'], lambda: self.start('run'))()
+        {'Run auto': self.run_auto, 'Run all 4 tiers': lambda: self.run_all(list(P.MODES)[-1]),
+         'Run tiers up to the preset': self.run_all}.get(e['what'], lambda: self.start('run'))()
         if self.proc is None:                 # it did not start (a setting missing): on to the next
             self.log.appendPlainText('--- queue: that run did not start (see above); next')
             self._q_skipped = getattr(self, '_q_skipped', []) + [e['fields'].get('input', '')]

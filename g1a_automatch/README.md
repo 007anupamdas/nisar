@@ -276,7 +276,7 @@ Nothing from gcp_train is imported: only its files are read.
 
 **Queue** (run window): *Add to queue* keeps the window's settings as they
 are (input, output, band, preset, cloud threshold, ...) with what to do (Run,
-Run auto, Run all 4 tiers); *Run the queue* runs them one after another, Stop
+Run auto, Run tiers up to the preset, Run all 4 tiers); *Run the queue* runs them one after another, Stop
 pauses it, *Load* puts a queued run's settings back in the window. The queue
 is kept between sessions. **sure ≥** beside *mask clouds* is the cloud mask
 threshold (`cloud_min_confidence`, 0.7).
@@ -304,8 +304,9 @@ list is ranked, best first: **Detectors: top X** runs the
 first X of it (5), and **error from top Y** (3) is how many of them must
 agree on an offset for it to count (the cross-check's `RIVAL_FINAL`). Both
 are per sensor, in the presets, and can be changed for a run. All: keypoints
-auto, MAGSAC and LMedS, 512 px sub-cells, 500 points for RIVAL, all GPUs,
-resume; with a truth file
+auto, LMedS, sub-cells off (**Sub-cells**: e.g. 512 for MV's 1024 px windows,
+an extra RANSAC variant the cross-check may pick; every benchmark job ran
+without them), all GPUs, resume; with a truth file
 the search range and the band come from it. The presets live in
 `automatch_presets.py` and are provisional: they change as the results of
 more finished jobs come in (the window shows what they rest on);
@@ -454,8 +455,9 @@ red arrows, the colour scale along the longer edge, the statistics of the
 points and of the manual points outside the map, and the title
 Satellite - Sensor - Session - Strip from the metadata.
 
-**Three presets on one input.** In the run window, **Run all 3 presets** runs
-fastest, fast, medium and slow one after another into
+**Several presets on one input.** In the run window, the tiers button runs
+the presets from fastest up to the one chosen under **Preset** (*medium*:
+fastest, fast and medium, no slow; *slow*: all four) one after another into
 `<output>/fastest`, `/fast`, `/medium`, `/slow`, with one cache
 (`<output>/_cache`): references, pairs, the extracted band and the cloud mask
 are made once, and a detector one preset ran is reused by the next (its match

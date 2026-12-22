@@ -33,7 +33,7 @@ COMMON: Dict = {
     'num_features': [None],                  # keypoints per window: auto
     'ransac_methods': ['lmeds'],             # LMedS only: best in 58 of 92 truth jobs (MAGSAC x1.05 the error)
     'smnn_thresholds': [0.9],                # SMNN at the ratio the ranking was measured with (one setup)
-    'subcell_px': [512],
+    'subcell_px': [],                        # sub-cells off: every benchmark job (the rankings here) ran without them
     'coarse_method': 'auto',
     'max_error_from_truth': True,            # with a truth file: the search range from it
     'channels_from_truth': True,             # ... and the band from its name (pts_band28.csv)
@@ -665,6 +665,7 @@ def job_for(sensor: str, input_path: str, reference_dir: str, output_dir: str, t
             crispest: int = 0, top_n: Optional[int] = None, agree: Optional[int] = None,
             mode: str = 'fast', final_points: Optional[int] = None, temp_dir: str = '',
             cell_px: Optional[int] = None, cloud_conf: Optional[float] = None,
+            subcell_px: Optional[List[int]] = None,
             ) -> Tuple[Dict, str]:
     """(job, note): the sensor's preset with this run's paths and the few
     things chosen in the window (search range without truth, device, clouds
@@ -721,6 +722,8 @@ def job_for(sensor: str, input_path: str, reference_dir: str, output_dir: str, t
         job['final_points'] = int(final_points)
     if cell_px is not None:
         job['cross_cell_px'] = [int(v) for v in (cell_px if isinstance(cell_px, (list, tuple)) else [cell_px])]
+    if subcell_px is not None:
+        job['subcell_px'] = [int(v) for v in subcell_px if int(v) > 0]
     if temp_dir:
         job['temp_dir'] = temp_dir
     return job, note

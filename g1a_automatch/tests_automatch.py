@@ -1977,6 +1977,24 @@ def test_gui_run(tmp):
           (os.path.basename(jf['output_dir']), jf['temp_dir'] == os.path.join(tmp, 'out_runwin', '_cache'),
            jf['cross_top_n'], jf['final_points'], jf['cross_cell_px'], [m.replace(' ', '_') for m in G.P.MODES]),
           ('fastest', True, 3, 24, [32, 96], ['fastest', 'fast', 'medium', 'slow']))
+    saved_mode = w.mode.currentText()
+    w.mode.setCurrentText('medium')
+    lab_med, tiers_med = w.btn_all.text(), w.tiers_up_to()
+    w.mode.setCurrentText('slow')
+    lab_slow = w.btn_all.text()
+    w.mode.setCurrentText(saved_mode)
+    check('run window: the tiers run up to the chosen preset (medium: fastest, fast, medium; no slow); slow: all 4; '
+          'queued as its own item',
+          (tiers_med, lab_med, lab_slow,
+           'Run tiers up to the preset' in [w.queue_what.itemText(i) for i in range(w.queue_what.count())]),
+          (['fastest', 'fast', 'medium'], 'Run 3 tiers: fastest to medium', 'Run all 4 tiers', True))
+    w.subcell.setText('')
+    j_off = w.job('fastest', 'fastest')
+    w.subcell.setText('512')
+    j_512 = w.job('fastest', 'fastest')
+    w.subcell.setText('')
+    check('run window: sub-cells off unless set (as in every benchmark job); 512 when asked',
+          (j_off['subcell_px'], j_512['subcell_px'], G.P.COMMON['subcell_px']), ([], [512], []))
     check('run window: the job carries the paths and choices (top 2, 2 agreeing); Check runs the preflight and reports',
           (job['detectors'], job['device'], job['cloud_mask'], job['max_expected_error_m'], ok, job['cross_min_agree'],
            os.path.exists(os.path.join(tmp, 'out_runwin', 'job_preset.json')), w.stage.text()),
