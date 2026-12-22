@@ -2686,6 +2686,13 @@ def test_gui_dialog():
         fa1 = fdlg.args()
         check('gui: Filter points masks the job\'s own cloud classes, or thick cloud only when chosen',
               ('--classes' in fa0, fa1[fa1.index('--classes') + 1:fa1.index('--classes') + 2]), (False, ['1']))
+        fdlg.blind.setChecked(False)
+        fb0 = fdlg.args()
+        fdlg.blind.setChecked(True)
+        fb1 = fdlg.args()
+        check('gui: Filter points picks its top methods without the truth when asked (blind, to compare with another '
+              'tool)', ('--rank-by' in fb0, fb1[fb1.index('--rank-by') + 1] if '--rank-by' in fb1 else ''),
+              (False, 'agreement'))
         fdlg.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
@@ -4541,6 +4548,18 @@ def test_cross_check(tmp):
     top, how = X.pick_top(cfgs, 5, 25000.0, 1000.0, ranking)
     check('cross: with ground truth, the top follows its ranking', ([c['detector'] for c in top][0], how),
           ('gftt', 'ground-truth ranking'))
+    rk_csv = os.path.join(tmp, 'rank_for_blind.csv')
+    ranking.to_csv(rk_csv, index=False)
+    runs = {}
+    for mode in ('auto', 'agreement'):
+        with contextlib.redirect_stdout(io.StringIO()):
+            r = X.run(jd, 5, 3, 25.0, 1000.0, working_crs=wkt, cfgs=cfgs, quiet=True,
+                      out_dir=os.path.join(tmp, f'cross_{mode}'), ranking_csv=rk_csv, final_points=0, cell_px=[0],
+                      rank_by=mode)
+        runs[mode] = r.get('band49', {}).get('chosen_by')
+    check('cross: --rank-by agreement picks the top methods without the truth ranking the folder holds (blind); '
+          'auto by it', (runs['auto'], runs['agreement']),
+          ('ground-truth ranking', 'agreement with the other configurations'))
     pts, cells = X.cross_check(top, 25000.0, 1000.0, 3)
     err = np.hypot(pts['dE'] - true[0], pts['dN'] - true[1])
     check('cross: every kept point agrees with the true offset (the wrong one is outvoted in each cell)',
@@ -6071,6 +6090,43 @@ def test_refsubset(tmp):
           [os.path.basename(p) for p in RS.pick(fp, RS.G1A_REGION, 1)], ['LC81500402016314LGN00_B8.tif'])
 
 
+def rival_read_retry_check(tmp):
+    """A match file whose read fails part-way (a network share) is read again;
+    one that keeps failing is left out with a note, not the whole cross-check."""
+    import contextlib
+    import io
+    import pandas as pd
+    import automatch_rival as R
+    d = os.path.join(tmp, 'retry_matches')
+    os.makedirs(d, exist_ok=True)
+    for n in ('a.csv', 'b.csv'):
+        pd.DataFrame({'x1-map': [1.0], 'y1-map': [2.0], 'x2-map': [0.5], 'y2-map': [1.5],
+                      'inliers': [True]}).to_csv(os.path.join(d, n), index=False)
+    real, calls = pd.read_csv, {'a.csv': 0, 'b.csv': 0}
+
+    def flaky(path, *a, **k):
+        n = os.path.basename(str(path))
+        if n in calls:
+            calls[n] += 1
+            if n == 'a.csv' and calls[n] == 1 or n == 'b.csv':
+                raise pd.errors.ParserError('Error tokenizing data. C error: Calling read(nbytes) on source failed.')
+        return real(path, *a, **k)
+    R.pd.read_csv = flaky
+    try:
+        import time as _t
+        sl = _t.sleep
+        _t.sleep = lambda s: None
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as so:
+                pts = R.collect_points(d, ['a.csv', 'b.csv'])
+        finally:
+            _t.sleep = sl
+    finally:
+        R.pd.read_csv = real
+    check('rival: a match file whose read fails once is read again; one failing every time is left out, with a note',
+          (len(pts), calls['a.csv'], calls['b.csv'], 'b.csv: not readable' in so.getvalue()), (1, 2, 3, True))
+
+
 def cloudfilter_share_check(tmp):
     """A server job filtered from a workstation through the share: the cloud
     model's weights folder the job names (/maintenance/.../imw_cache) is
@@ -6160,6 +6216,11 @@ def truthcheck_files_check(tmp):
            int(df.loc['RIVAL_FINAL_band4_96px.csv', 'truth_reached']) >= 10, sorted(pts['file'].unique()),
            os.path.exists(os.path.join(out, 'TRUTH_CHECK_FILES.png'))),
           (0, True, True, True, True, ['RIVAL_FINAL_band4_96px.csv', 'theirs_1707.csv'], True))
+    check('truthcheck files: every point of a file judged against the truth\'s own error field too (where the manual '
+          'points span): the file that follows the error lies close to it, the one-offset file far',
+          (df.loc['RIVAL_FINAL_band4_96px.csv', 'field_median_m'] < 200,
+           df.loc['theirs_1707.csv', 'field_median_m'] > 1000, df.loc['RIVAL_FINAL_band4_96px.csv', 'field_points'] > 0),
+          (True, True, True))
     check('truthcheck files: a file with only In_X/In_Y/Ref_X/Ref_Y is not scored without --crs (and says so)',
           ('xy_only.csv' in df.index, 'give --crs' in so.getvalue()), (False, True))
     with contextlib.redirect_stdout(io.StringIO()):
@@ -7175,6 +7236,7 @@ def main():
         test_pair_cache_fast(tmp)
         truthcheck_files_check(tmp)
         cloudfilter_share_check(tmp)
+        rival_read_retry_check(tmp)
         test_rival_parity(a.rival)
         test_engine_helpers()
         test_nisar_h5(tmp)

@@ -1541,6 +1541,12 @@ class FilterDialog(QtWidgets.QDialog):
             row2.addWidget(wid)
         row2.addStretch(1)
         f.addRow('Consistent points', row2)
+        self.blind = QtWidgets.QCheckBox('pick the top methods without the truth (blind: to compare with another tool)')
+        self.blind.setToolTip('By default a job with a truth file (or compared with one) picks its top methods by '
+                              'the truth ranking; ticked, they are picked by how well they agree, and the truth only '
+                              'scores the result')
+        self.blind.setChecked(settings.value('filter_blind', 'false') in (True, 'true', '1'))
+        f.addRow(self.blind)
         bb = QtWidgets.QDialogButtonBox()
         bb.addButton('Filter', QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole
                      if QT_API != 'PyQt5' else QtWidgets.QDialogButtonBox.AcceptRole)
@@ -1566,7 +1572,8 @@ class FilterDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, 'Filter', 'Agreement cells: numbers in pixels, e.g. 64, 128')
             return
         for key, v in (('filter_top', self.top.value()), ('filter_agree', self.agree.value()),
-                       ('filter_cell_px', self.cell_px.text()), ('filter_final_points', self.final_points.value())):
+                       ('filter_cell_px', self.cell_px.text()), ('filter_final_points', self.final_points.value()),
+                       ('filter_blind', 'true' if self.blind.isChecked() else 'false')):
             self.settings.setValue(key, v)
         self.settings.setValue('pack/share_local', self.share_local.text().strip())
         self.settings.setValue('pack/share_server', self.share_server.text().strip())
@@ -1579,6 +1586,8 @@ class FilterDialog(QtWidgets.QDialog):
              '--final-points', str(self.final_points.value())]
         lv = X.cell_levels(self.cell_px.text())
         a += ['--cell-px'] + [str(v) for v in (lv or [0])]
+        if self.blind.isChecked():
+            a += ['--rank-by', 'agreement']
         if self.jobs.text().strip():
             a += ['--jobs', self.jobs.text().strip()]
         if not self.cloud.isChecked():

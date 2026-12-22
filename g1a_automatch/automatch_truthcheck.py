@@ -614,6 +614,28 @@ def score_point_file(points, truth, radius_m: float):
     tm = (float(truth['dE'].mean()), float(truth['dN'].mean()))
     bias = (float(np.hypot(s['truth_mean_dE_m'], s['truth_mean_dN_m']))
             if s.get('truth_mean_dE_m') is not None else None)
+    # every point of the file against the truth's own error field (affine or
+    # quadratic through the manual points, automatch_truth.truth_field), where
+    # the manual points span: each point judged where it is, however few
+    # points the file has; the field's leave-one-out error is its own floor
+    try:
+        field = T.truth_field(truth)
+    except Exception:
+        field = None
+    if field is not None:
+        E, N = points['E'].to_numpy(float), points['N'].to_numpy(float)
+        fe, fn = T.field_at(field, E, N)
+        r = np.hypot(points['dE'].to_numpy(float) - np.asarray(fe, float), points['dN'].to_numpy(float) - np.asarray(fn, float))
+        inside = np.ones(len(r), bool)
+        if field.get('hull') is not None:
+            from shapely import contains_xy
+            zone = field['hull'].buffer(max(radius_m, 20000.0))
+            inside = np.asarray(contains_xy(zone, E, N), bool)
+        ri = r[inside]
+        s.update({'field_points': int(len(ri)),
+                  'field_median_m': float(np.median(ri)) if len(ri) else None,
+                  'field_p90_m': float(np.percentile(ri, 90)) if len(ri) else None,
+                  'field_loo_m': float(field['loo_rmse_m']) if field.get('loo_rmse_m') is not None else None})
     s.update({'points': int(len(points)), 'bias_m': bias,
               'file_mean_dE_m': fm[0], 'file_mean_dN_m': fm[1], 'manual_mean_dE_m': tm[0], 'manual_mean_dN_m': tm[1],
               'mean_vs_manual_m': float(np.hypot(fm[0] - tm[0], fm[1] - tm[1]))})
@@ -644,7 +666,10 @@ def check_files(files: List[str], truth_csv: str, radius_m: float = 5000.0, out_
         print(f"[TruthCheck] {name}: {s.get('points')} points; "
               + (f"truth RMSE {rm:.0f} m at {s.get('truth_reached')}/{s.get('truth_total')} truth points"
                  if rm is not None else 'no truth point reached')
-              + (f", bias {s['bias_m']:.0f} m" if s.get('bias_m') is not None else ''), flush=True)
+              + (f", bias {s['bias_m']:.0f} m" if s.get('bias_m') is not None else '')
+              + (f"; its points against the truth's error field: median {s['field_median_m']:.0f} m, 90 % within "
+                 f"{s['field_p90_m']:.0f} m ({s['field_points']} points; the field itself +-{s['field_loo_m']:.0f} m)"
+                 if s.get('field_median_m') is not None and s.get('field_loo_m') is not None else ''), flush=True)
     df = pd.DataFrame(rows)
     if df.empty:
         return df
@@ -697,6 +722,9 @@ def plot_files(df, per, truth, png: str, truth_name: str, radius_m: float) -> st
         if r.get('bias_m') is not None and r.get('bias_m') == r.get('bias_m'):
             txt += f"  ·  bias {r['bias_m']:.0f} m"
         txt += f"  ·  {int(r['points'])} points"
+        fm = r.get('field_median_m')
+        if fm is not None and fm == fm:
+            txt += f"  ·  points vs truth field: median {fm:.0f} m"
         ax.text((r['_rm'] if r['_rm'] == r['_rm'] else 0) + top * 0.015, i, txt, va='center', fontsize=9,
                 color=MUTED)
     ax.set_yticks(y)
@@ -761,14 +789,21 @@ def plot_files(df, per, truth, png: str, truth_name: str, radius_m: float) -> st
     cx.legend(fontsize=8, frameon=False, loc='upper left', bbox_to_anchor=(0, -0.2), markerscale=1.6)
     for a in (ax, bx, cx):
         a.tick_params(colors=MUTED, labelsize=8.5)
-    fig.suptitle(f'Point files against the truth: {truth_name} ({len(truth)} points)', x=0.01, y=1.045, ha='left',
-                 va='bottom', fontsize=13, fontweight='bold', color=INK)
+    import textwrap
+    loo = d['field_loo_m'].dropna() if 'field_loo_m' in d else []
     note = ('Every file scored alike: at each truth point its error from its points within '
             f'{radius_m / 1000:g} km (a local plane), else from a surface over all its points; bias: the mean of '
-            'file minus truth.')
+            'file minus truth.' + (f' Truth field: the manual points\' own error field (leave-one-out '
+                                    f'{float(loo.iloc[0]):.0f} m), each file point judged where it lies.'
+                                    if len(loo) else ''))
     if len(d) > len(shown):
         note += f' Point panels: the {len(shown)} best files.'
-    fig.text(0.01, 1.005, note, fontsize=8.5, color=MUTED, ha='left', va='bottom')
+    lines = textwrap.wrap(note, 150)
+    fig.text(0.01, 1.005, '\n'.join(lines), fontsize=8.5, color=MUTED, ha='left', va='bottom', linespacing=1.4)
+    line_h = 8.5 * 1.4 / 72.0 / fig.get_figheight()
+    fig.suptitle(f'Point files against the truth: {truth_name} ({len(truth)} points)', x=0.01,
+                 y=1.005 + line_h * len(lines) + 0.012, ha='left', va='bottom', fontsize=13, fontweight='bold',
+                 color=INK)
     fig.savefig(png, dpi=150, bbox_inches='tight', facecolor='white')
     plt.close(fig)
     return png

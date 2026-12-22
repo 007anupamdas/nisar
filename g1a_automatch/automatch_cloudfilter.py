@@ -271,7 +271,8 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                        truth_csv=truth_csv, working_crs=crs, quiet=True, out_dir=out,
                        max_points=X._job_max_points(job_dir),
                        ranking_csv=os.path.join(out, 'TRUTH_RANKING.csv'),
-                       final_points=c.get('final_points'), cell_px=c.get('cell_px'))
+                       final_points=c.get('final_points'), cell_px=c.get('cell_px'),
+                       rank_by=c.get('rank_by') or 'auto')
             for ch, r in xr.items():
                 row[f'cross_{ch}_points'] = r.get('points')
                 if r.get('truth_rmse_m') is not None:
@@ -352,6 +353,9 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
                     help="agreement levels in pixels (consistent points, final picks; default the job's, else 64 128)")
     ap.add_argument('--final-points', type=int, default=None,
                     help="refined points over the scene (default the job's, else 24)")
+    ap.add_argument('--rank-by', default='auto', choices=['auto', 'agreement'],
+                    help='cross-check: the top configurations by the truth ranking when the job has one (auto), or '
+                         'never by the truth (agreement: blind, to compare with another tool fairly)')
     if 'interior' in kinds:
         ap.add_argument('--no-cloud', action='store_true', help='only the interior filter')
         ap.add_argument('--no-interior', action='store_true', help='only the cloud filter')
@@ -375,7 +379,7 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     io = {'edge_px': a.edge_px} if getattr(a, 'edge_px', None) is not None else None
     batch(a.folder, a.jobs, overrides=over, classes=a.classes, dilate_px=a.dilate,
           cross={'top_n': a.top, 'min_agree': a.min_agree, 'cell_km': a.cell_km, 'cell_px': a.cell_px,
-                 'final_points': a.final_points}, kinds=kinds,
+                 'final_points': a.final_points, 'rank_by': a.rank_by}, kinds=kinds,
           interior_opts=io)
     return 0
 

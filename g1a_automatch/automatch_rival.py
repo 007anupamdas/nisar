@@ -53,6 +53,25 @@ def apply_point_mask(df: pd.DataFrame, xcol: str = 'x1-map', ycol: str = 'y1-map
     return df[keep]
 
 
+def read_csv_retry(path: str, tries: int = 3, wait_s: float = 1.0, **kw) -> pd.DataFrame:
+    """pd.read_csv, read again after a short wait when the read fails part-way
+    (a file on a network share: 'Calling read(nbytes) on source failed')."""
+    import time
+    last: Optional[Exception] = None
+    for k in range(max(1, tries)):
+        try:
+            return pd.read_csv(path, **kw)
+        except pd.errors.EmptyDataError:
+            raise
+        except (OSError, pd.errors.ParserError) as e:
+            last = e
+            time.sleep(wait_s * (k + 1))
+    raise last
+
+
+UNREADABLE: List[str] = []      # match files left out because they could not be read (this process)
+
+
 def collect_points(filtered_dir: str, filenames: List[str]) -> pd.DataFrame:
     """Inlier correspondences of the given filtered CSVs, with provenance."""
     # read the files, then filter, mask and label all their rows at once (a
@@ -61,8 +80,12 @@ def collect_points(filtered_dir: str, filenames: List[str]) -> pd.DataFrame:
     frames, names = [], []
     for name in filenames:
         try:
-            df = pd.read_csv(os.path.join(filtered_dir, name))
-        except (OSError, pd.errors.EmptyDataError):
+            df = read_csv_retry(os.path.join(filtered_dir, name))
+        except pd.errors.EmptyDataError:
+            continue
+        except (OSError, pd.errors.ParserError) as e:
+            UNREADABLE.append(os.path.join(filtered_dir, name))
+            print(f'[Rival] {name}: not readable after 3 tries, left out ({type(e).__name__}: {e})', flush=True)
             continue
         if df.empty:
             continue

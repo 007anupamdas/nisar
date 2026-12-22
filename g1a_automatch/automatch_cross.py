@@ -565,11 +565,14 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
         cfgs: Optional[List[Dict]] = None, quiet: bool = False, keep: int = KEEP_PER_CELL,
         out_dir: Optional[str] = None, ranking_csv: Optional[str] = None,
         max_points: int = MAX_FINAL_POINTS, final_points: Optional[int] = None,
-        cell_px=None) -> Dict[str, Dict]:
+        cell_px=None, rank_by: str = 'auto') -> Dict[str, Dict]:
     """Cross-check every channel of an output folder; returns per channel
     {'csv', 'summary', 'configs', 'cells', 'points', 'truth_rmse_m'}.
     out_dir: where its files go (default output_dir); ranking_csv: the truth
-    ranking to pick the top configurations by (default output_dir's)."""
+    ranking to pick the top configurations by (default output_dir's).
+    rank_by: 'auto' -- by that truth ranking when there is one, else by
+    agreement; 'agreement' -- never by the truth (a blind pick, e.g. to
+    compare with another tool fairly; the truth then only scores the result)."""
     import automatch_rival as R
     import automatch_truth as T
     if top_n < 2:
@@ -590,7 +593,7 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
     out_dir = out_dir or output_dir
     os.makedirs(out_dir, exist_ok=True)
     rank_path = ranking_csv or os.path.join(output_dir, 'TRUTH_RANKING.csv')
-    ranking = pd.read_csv(rank_path) if os.path.exists(rank_path) else None
+    ranking = pd.read_csv(rank_path) if os.path.exists(rank_path) and rank_by != 'agreement' else None
     truth_csv = truth_csv or job_truth_csv(output_dir)
     truth = T.truth_in_crs(T.load_truth(truth_csv), crs) if truth_csv else None
     need = min_agree if min_agree > 0 else max(2, top_n // 2 + 1)
@@ -1085,7 +1088,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                          f'(default the job\'s, else {MAX_FINAL_POINTS}; 0: off)')
     ap.add_argument('--keep', type=int, default=KEEP_PER_CELL,
                     help='agreeing configurations kept per cell, the least distorted there (default 3)')
-    ap.add_argument('--cell-km', type=float, default=25.0, help='cell size (default 25 km)')
+    ap.add_argument('--cell-km', type=float, default=None,
+                    help="cell size of the agreement check (default the job's cross_cell_km, else 25 km)")
+    ap.add_argument('--rank-by', default='auto', choices=['auto', 'agreement'],
+                    help="how the top configurations are picked: auto -- by the truth ranking when the folder has "
+                         "one (TRUTH_RANKING.csv, e.g. after truthcheck), else by agreement; agreement -- never by "
+                         "the truth (blind: to compare with another tool fairly; the truth still scores the result)")
     ap.add_argument('--tolerance-m', type=float, default=None, help='agreement tolerance (default: 1.5 x the '
                                                                          'RANSAC threshold, 3 px)')
     ap.add_argument('--truth', default='', help="ground-truth CSV, to score the result (default: each job's "
@@ -1106,6 +1114,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         os.environ['CUDA_VISIBLE_DEVICES'] = '-1'      # '' is read as "not set" by some torch builds
     global SHARE
     SHARE = (a.share_local, a.share_server)
+    if a.cell_km is None:
+        a.cell_km = 25.0 if a.batch else _job_setting(a.output_dir, 'cross_cell_km', 25.0)
     if a.batch:
         return batch(a.output_dir, a.top, a.min_agree, a.cell_km, a.tolerance_m, a.truth, a.jobs, a.recompute,
                      a.keep, a.max_points, a.final_points, a.cell_px)
@@ -1118,7 +1128,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         res = run(a.output_dir, a.top, a.min_agree, a.cell_km, a.tolerance_m, a.truth, keep=a.keep,
                   max_points=_job_max_points(a.output_dir) if a.max_points is None else a.max_points,
-                  final_points=a.final_points, cell_px=a.cell_px)
+                  final_points=a.final_points, cell_px=a.cell_px, rank_by=a.rank_by)
         best_finals(a.output_dir, None, a.final_points)
     except ValueError as e:
         print(f'[Cross] {e}')

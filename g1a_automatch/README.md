@@ -218,15 +218,28 @@ and choose the one truth file:
 
 - **Which of the job's files:** `RIVAL_FINAL_<band>_<level>px.csv`, the final
   points the job hands to RIVAL (the same as `input_<product>_<band>.csv`).
-  For a fair comparison take a job run *without* the truth file: with it, the
-  job uses the truth to pick its detectors. `RIVAL_CONSISTENT_<band>_<level>px.csv`
-  (dense) suits a dense file from the other tool.
+  `RIVAL_CONSISTENT_<band>_<level>px.csv` (dense) suits a dense file from the
+  other tool.
+- **Pick them blind:** a job with a truth file, or one compared with truth
+  since (its folder then holds `TRUTH_RANKING.csv`), picks its top methods by
+  the truth ranking, so its points are not a blind result. For a fair
+  comparison redo them with `cross <job> --rank-by agreement` (Filter points:
+  tick *pick the top methods without the truth*): the top methods are then
+  picked by how well they agree, and the truth only scores the result. The
+  log says which: `top 5 by agreement with the other configurations` or
+  `top 5 by ground-truth ranking`.
 - **Scoring:** at each truth point, each file's error from its points within
   5 km (`--radius-km`; a local plane), else from a robust surface over all its
   points, minus the truth: truth RMSE, how many truth points it reaches, and
   its bias (the mean of file minus truth). Every file is scored alike, each
   point its own measurement, so the numbers can differ a little from a job's
   own log (which groups points by detector).
+- **Each point where it lies:** with few points far apart (a few hundred over
+  a 2000 km scene) a truth point rarely has one of them close by, and the
+  score above then rests on the file's surface. So every point of each file
+  is also compared with the truth's own error field (affine or quadratic
+  through the manual points, where they span): median and 90th percentile
+  of the differences, beside the field's own leave-one-out error, its floor.
 - **Out:** `TRUTH_CHECK_FILES.png` (the files best first; the error at each
   truth point; each file's estimate beside the truth's dE/dN),
   `TRUTH_CHECK_FILES.csv` and `TRUTH_CHECK_POINTS.csv`, beside the first file
