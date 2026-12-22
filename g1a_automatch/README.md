@@ -209,6 +209,30 @@ truth file also sets the job (window size from its largest error, the search
 range, the band). Command line: `python automatch_job.py truthcheck <run |
 folder of runs> --truth pts.csv`.
 
+**Another tool's points against the truth.** A result made elsewhere, in
+RIVAL's CSV layout, is scored the same way as a job's: add the files with
+*Add files…* in **Compare with truth…** (or name them on the command line)
+and choose the one truth file:
+
+    python automatch_job.py truthcheck theirs_1707.csv output1707/RIVAL_FINAL_band4_96px.csv --truth pts_1707.csv [--out D:/compare]
+
+- **Which of the job's files:** `RIVAL_FINAL_<band>_<level>px.csv`, the final
+  points the job hands to RIVAL (the same as `input_<product>_<band>.csv`).
+  For a fair comparison take a job run *without* the truth file: with it, the
+  job uses the truth to pick its detectors. `RIVAL_CONSISTENT_<band>_<level>px.csv`
+  (dense) suits a dense file from the other tool.
+- **Scoring:** at each truth point, each file's error from its points within
+  5 km (`--radius-km`; a local plane), else from a robust surface over all its
+  points, minus the truth: truth RMSE, how many truth points it reaches, and
+  its bias (the mean of file minus truth). Every file is scored alike, each
+  point its own measurement, so the numbers can differ a little from a job's
+  own log (which groups points by detector).
+- **Out:** `TRUTH_CHECK_FILES.png` (the files best first; the error at each
+  truth point; each file's estimate beside the truth's dE/dN),
+  `TRUTH_CHECK_FILES.csv` and `TRUTH_CHECK_POINTS.csv`, beside the first file
+  or in `--out`. Files read from In_Lon/In_Lat/Ref_Lon/Ref_Lat; a file with
+  only In_X/In_Y/Ref_X/Ref_Y needs `--crs` (the CRS of those).
+
 **Keypoint test.** Do fewer keypoints lose accuracy? Tick *keypoint test*
 beside *Keypoints per window* in the full window (here or packed for the
 server): each detector runs at the usual density and at 5000 per

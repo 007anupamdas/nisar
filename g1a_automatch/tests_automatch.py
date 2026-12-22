@@ -2640,6 +2640,31 @@ def test_gui_dialog():
                '--share-local' in targs), (['truthcheck', 'V:/ICIGDev/GPUPOC/output', 'D:/g1a/automatch'],
                                             'D:/g1a/truth', True, False, True))
         tdlg.close()
+        import tempfile as _tf
+        tdir = _tf.mkdtemp(prefix='tcfiles_')
+        fa, fb = os.path.join(tdir, 'theirs_1707.csv'), os.path.join(tdir, 'RIVAL_FINAL_band4_96px.csv')
+        for q in (fa, fb):
+            with open(q, 'w') as fh:
+                fh.write('In_Lon,In_Lat,Ref_Lon,Ref_Lat\n')
+        tdlg = w.truthcheck_dialog(run=False)
+        tdlg.folders.clear()
+        tdlg._add_files([fa, fb])
+        tdlg.truth_folder.setText('D:/g1a/truth')
+        tdlg.truth_file.setText('')
+        refused = []
+        orig_w = G.QtWidgets.QMessageBox.warning
+        G.QtWidgets.QMessageBox.warning = staticmethod(lambda *a, **k: refused.append(a[-1]))
+        try:
+            tdlg._ok()
+        finally:
+            G.QtWidgets.QMessageBox.warning = orig_w
+        tdlg.truth_file.setText(os.path.join(tdir, 'pts_1707.csv'))
+        fargs = tdlg.args()
+        check('gui: Compare with truth takes point files (another tool\'s and the job\'s RIVAL CSV), each scored '
+              'against the one truth file it then needs',
+              (fargs[1:3], fargs[fargs.index('--truth') + 1].endswith('pts_1707.csv'),
+               bool(refused) and 'one truth' in refused[0]), ([fa, fb], True, True))
+        tdlg.close()
         cdlg = w.collect_dialog(run=False)
         cdlg.folder.setText('V:/ICIGDev/GPUPOC/output')
         cdlg.jobs.setText('1690-1710')
@@ -6046,6 +6071,66 @@ def test_refsubset(tmp):
           [os.path.basename(p) for p in RS.pick(fp, RS.G1A_REGION, 1)], ['LC81500402016314LGN00_B8.tif'])
 
 
+def truthcheck_files_check(tmp):
+    """Point files from any tool (RIVAL CSV) against one truth file, scored
+    alike: a file that follows the scene's changing error beats one with a
+    single offset; the error at each truth point, the bias, the plot; a file
+    without lon/lat needs the CRS of its X/Y."""
+    import contextlib
+    import io
+    import numpy as np
+    import pandas as pd
+    from pyproj import Transformer
+    import automatch_truthcheck as TC
+    rng = np.random.default_rng(11)
+    crs = 'EPSG:32644'
+    to_ll = Transformer.from_crs(crs, 'EPSG:4326', always_xy=True)
+
+    def field(E, N):
+        return -9000 + (E - 500000) * 0.01, -12300 + (N - 2600000) * 0.006
+
+    def rival(E, N, dE, dN, path, lonlat=True):
+        rE, rN = E - dE, N - dN
+        d = {'In_X': E, 'In_Y': N, 'Ref_X': rE, 'Ref_Y': rN, 'DX_Err': dE, 'DY_Err': dN, 'Row': np.arange(1, len(E) + 1)}
+        if lonlat:
+            il, ia = to_ll.transform(E, N)
+            rl, ra = to_ll.transform(rE, rN)
+            d.update({'In_Lon': il, 'In_Lat': ia, 'Ref_Lon': rl, 'Ref_Lat': ra})
+        pd.DataFrame(d).to_csv(path, index=False)
+        return path
+
+    d = os.path.join(tmp, 'tcfiles')
+    os.makedirs(d, exist_ok=True)
+    tE, tN = rng.uniform(380000, 640000, 13), rng.uniform(1700000, 3500000, 13)
+    a, b = field(tE, tN)
+    truth = rival(tE, tN, a + rng.normal(0, 40, 13), b + rng.normal(0, 40, 13), os.path.join(d, 'pts_1707.csv'))
+    E, N = rng.uniform(380000, 640000, 52), rng.uniform(1700000, 3500000, 52)
+    a, b = field(E, N)
+    ours = rival(E, N, a + rng.normal(0, 60, 52), b + rng.normal(0, 60, 52), os.path.join(d, 'RIVAL_FINAL_band4_96px.csv'))
+    E, N = rng.uniform(380000, 640000, 40), rng.uniform(1700000, 3500000, 40)
+    theirs = rival(E, N, np.full(40, -9600.0) + rng.normal(0, 150, 40), np.full(40, -12000.0) + rng.normal(0, 150, 40),
+                   os.path.join(d, 'theirs_1707.csv'))
+    xy_only = rival(E, N, np.full(40, -9600.0), np.full(40, -12000.0), os.path.join(d, 'xy_only.csv'), lonlat=False)
+    out = os.path.join(d, 'out')
+    with contextlib.redirect_stdout(io.StringIO()) as so:
+        code = TC.main([theirs, ours, xy_only, '--truth', truth, '--out', out])
+    df = pd.read_csv(os.path.join(out, 'TRUTH_CHECK_FILES.csv')).set_index('file')
+    pts = pd.read_csv(os.path.join(out, 'TRUTH_CHECK_POINTS.csv'))
+    check('truthcheck files: a file that follows the changing error scores far better at the truth points than one '
+          'offset for the scene; small bias; the error at each truth point; TRUTH_CHECK_FILES.png',
+          (code, df.loc['RIVAL_FINAL_band4_96px.csv', 'truth_rmse_m'] < 200,
+           df.loc['theirs_1707.csv', 'truth_rmse_m'] > 1000, df.loc['RIVAL_FINAL_band4_96px.csv', 'bias_m'] < 100,
+           int(df.loc['RIVAL_FINAL_band4_96px.csv', 'truth_reached']) >= 10, sorted(pts['file'].unique()),
+           os.path.exists(os.path.join(out, 'TRUTH_CHECK_FILES.png'))),
+          (0, True, True, True, True, ['RIVAL_FINAL_band4_96px.csv', 'theirs_1707.csv'], True))
+    check('truthcheck files: a file with only In_X/In_Y/Ref_X/Ref_Y is not scored without --crs (and says so)',
+          ('xy_only.csv' in df.index, 'give --crs' in so.getvalue()), (False, True))
+    with contextlib.redirect_stdout(io.StringIO()):
+        dx = TC.check_files([xy_only], truth, 5000.0, out, crs)
+    check('truthcheck files: ... and scored with it (the CRS of its X/Y)',
+          (len(dx), float(dx['truth_rmse_m'].iloc[0]) > 1000), (1, True))
+
+
 def test_pair_cache_fast(tmp):
     """The pair cache, fast way: only the reference window read, a block
     average before the warp when the reference is much finer than the input
@@ -7051,6 +7136,7 @@ def main():
         test_refsubset(tmp)
         test_worker_cache_safety(tmp)
         test_pair_cache_fast(tmp)
+        truthcheck_files_check(tmp)
         test_rival_parity(a.rival)
         test_engine_helpers()
         test_nisar_h5(tmp)

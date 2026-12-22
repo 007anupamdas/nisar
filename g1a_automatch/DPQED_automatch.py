@@ -1301,20 +1301,27 @@ class TruthCheckDialog(QtWidgets.QDialog):
         self.folders = QtWidgets.QListWidget()
         self.folders.setMaximumHeight(80)
         self.folders.setToolTip('Job output folders, or folders of them: the server\'s output (through the share '
-                                'mapping) and the workstation\'s; auto steps and tiers too')
+                                'mapping) and the workstation\'s; auto steps and tiers too. Or point files (RIVAL '
+                                'CSV, e.g. another tool\'s result beside a job\'s RIVAL_FINAL_*.csv): each scored '
+                                'alike against the one truth file (TRUTH_CHECK_FILES.png beside the first)')
         for p in json.loads(settings.value('truthcheck_folders', '[]') or '[]'):
             self.folders.addItem(p)
         bl = QtWidgets.QVBoxLayout()
         b_add, b_rem = QtWidgets.QPushButton('Add…'), QtWidgets.QPushButton('Remove')
+        b_files = QtWidgets.QPushButton('Add files…')
+        b_files.setToolTip('Point files (RIVAL CSV) to score against one truth file, e.g. another team\'s result '
+                           'and the job\'s RIVAL_FINAL_<band>_<level>px.csv')
         b_add.clicked.connect(self._add)
+        b_files.clicked.connect(self._add_files)
         b_rem.clicked.connect(lambda: [self.folders.takeItem(self.folders.row(i)) for i in self.folders.selectedItems()])
         bl.addWidget(b_add)
+        bl.addWidget(b_files)
         bl.addWidget(b_rem)
         bl.addStretch(1)
         hl = QtWidgets.QHBoxLayout()
         hl.addWidget(self.folders, 1)
         hl.addLayout(bl)
-        f.addRow('Job folders', hl)
+        f.addRow('Jobs or point files', hl)
         self.truth_folder = PathRow('dir')
         self.truth_folder.setText(settings.value('truthcheck_truth_folder', '') or '')
         self.truth_folder.setToolTip('The truth files, each named after its input: the image\'s file name or one of '
@@ -1348,6 +1355,16 @@ class TruthCheckDialog(QtWidgets.QDialog):
         if p:
             self.folders.addItem(p)
 
+    def _add_files(self, paths=None):
+        if not paths:
+            paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, 'Point files (RIVAL CSV) to score against the truth',
+                                                              '', 'CSV (*.csv)')
+        for p in paths or []:
+            self.folders.addItem(p)
+
+    def files(self):
+        return [p for p in self.paths() if p.lower().endswith('.csv') and os.path.isfile(p)]
+
     def paths(self):
         return [self.folders.item(i).text() for i in range(self.folders.count())]
 
@@ -1357,6 +1374,10 @@ class TruthCheckDialog(QtWidgets.QDialog):
             return
         if not (self.truth_folder.text().strip() or self.truth_file.text().strip()):
             QtWidgets.QMessageBox.warning(self, 'Compare with truth', 'Choose the truth folder (or one truth file).')
+            return
+        if self.files() and not self.truth_file.text().strip():
+            QtWidgets.QMessageBox.warning(self, 'Compare with truth', 'Point files are scored against one truth '
+                                          'file: choose it under "or one truth file".')
             return
         self.settings.setValue('truthcheck_folders', json.dumps(self.paths()))
         self.settings.setValue('truthcheck_truth_folder', self.truth_folder.text().strip())
@@ -3880,8 +3901,13 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             self._pack_finished(code)
         elif kind == 'truthcheck':
             self.lbl_status.setText('Compared with truth: each job\'s TRUTH_RANKING, REPORT/, DETECTOR_PLOTS/ (and its '
-                                    'final points, when redone) — see Log.' if code == 0
-                                    else 'Compare with truth: not done — see Log.')
+                                    'final points, when redone); point files: TRUTH_CHECK_FILES.png beside the first '
+                                    '— see Log.' if code == 0 else 'Compare with truth: not done — see Log.')
+            dlg = getattr(self, '_last_truthcheck_dialog', None)
+            pf = dlg.files() if dlg is not None else []
+            png = os.path.join(os.path.dirname(pf[0]), 'TRUTH_CHECK_FILES.png') if pf else ''
+            if code == 0 and png and os.path.exists(png):
+                self._open_path(png)
         elif kind == 'filter':
             self.lbl_status.setText('Filter done: each job\'s FILTERED/ (RIVAL_FINAL, REPORT) — see Log.'
                                     if code == 0 else 'Filter: not done — see Log.')
