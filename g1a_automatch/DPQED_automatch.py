@@ -1335,8 +1335,14 @@ class TruthCheckDialog(QtWidgets.QDialog):
         self.redo = QtWidgets.QCheckBox('redo the final points with the new truth (from the saved matches)')
         self.redo.setChecked(True)
         self.all = QtWidgets.QCheckBox('every job with a truth file (not only those whose truth file changed)')
+        for cb in (self.redo, self.all):
+            cb.setToolTip('Job folders only: point files are scored as they are. Redoing a job\'s final points picks '
+                          'them by the truth -- untick it to keep a blind result for comparing with another tool')
         f.addRow(self.redo)
         f.addRow(self.all)
+        self.folders.model().rowsInserted.connect(lambda *_: self._sync())
+        self.folders.model().rowsRemoved.connect(lambda *_: self._sync())
+        self._sync()
         self.share_local = QtWidgets.QLineEdit(settings.value('pack/share_local', 'V:\\'))
         self.share_server = QtWidgets.QLineEdit(settings.value('pack/share_server', '/maintenance/'))
         row = QtWidgets.QHBoxLayout()
@@ -1365,6 +1371,15 @@ class TruthCheckDialog(QtWidgets.QDialog):
     def files(self):
         return [p for p in self.paths() if p.lower().endswith('.csv') and os.path.isfile(p)]
 
+    def jobs(self):
+        return [p for p in self.paths() if p not in self.files()]
+
+    def _sync(self):
+        """The two ticks act on job folders only: greyed out while the list holds point files alone."""
+        on = bool(self.jobs()) or not self.paths()
+        for cb in (self.redo, self.all):
+            cb.setEnabled(on)
+
     def paths(self):
         return [self.folders.item(i).text() for i in range(self.folders.count())]
 
@@ -1391,9 +1406,9 @@ class TruthCheckDialog(QtWidgets.QDialog):
             a += ['--truth', self.truth_file.text().strip()]
         if self.truth_folder.text().strip():
             a += ['--truth-folder', self.truth_folder.text().strip()]
-        if self.redo.isChecked():
+        if self.redo.isChecked() and self.jobs():
             a.append('--redo-final')
-        if self.all.isChecked():
+        if self.all.isChecked() and self.jobs():
             a.append('--all')
         if self.share_local.text().strip() and self.share_server.text().strip():
             a += ['--share-local', self.share_local.text().strip(), '--share-server', self.share_server.text().strip()]

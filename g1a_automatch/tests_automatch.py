@@ -2664,6 +2664,9 @@ def test_gui_dialog():
               'against the one truth file it then needs',
               (fargs[1:3], fargs[fargs.index('--truth') + 1].endswith('pts_1707.csv'),
                bool(refused) and 'one truth' in refused[0]), ([fa, fb], True, True))
+        check('gui: with point files alone, the two job ticks are greyed out and not passed (no final points redone '
+              'with the truth)', (tdlg.redo.isEnabled(), '--redo-final' in fargs, '--all' in fargs),
+              (False, False, False))
         tdlg.close()
         cdlg = w.collect_dialog(run=False)
         cdlg.folder.setText('V:/ICIGDev/GPUPOC/output')
