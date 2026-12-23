@@ -65,10 +65,10 @@ new = [{"In_X": "1003", "In_Y": "1004", "Ref_X": "1000", "Ref_Y": "1000",
        {"In_X": "2005", "In_Y": "2000", "Ref_X": "2000", "Ref_Y": "2000",
         "In_Lon": "78.3", "In_Lat": "16.3"},
        {"In_X": "", "In_Y": "", "Ref_X": "5", "Ref_Y": "5"}]
-check("oldest headers, half-marked row skipped", C.read_picks(old)[0],
-      [(3.0, 4.0), (5.0, 0.0)])
+check("oldest headers, half-marked row skipped (Ref - In)", C.read_picks(old)[0],
+      [(-3.0, -4.0), (-5.0, 0.0)])
 check("current headers, lon/lat kept", C.read_picks(new),
-      ([(3.0, 4.0), (5.0, 0.0)], [(78.1, 16.1), (78.3, 16.3)]))
+      ([(-3.0, -4.0), (-5.0, 0.0)], [(78.1, 16.1), (78.3, 16.3)]))
 
 H = load_helpers()
 mine = C.error_summary([(3.0, 4.0), (5.0, 0.0)])
@@ -84,7 +84,7 @@ both = [{"In_X": "1", "In_Y": "1", "Ref_X": "2", "Ref_Y": "2",
          "Ref_Lon": "86.5", "Ref_Lat": "17.0"}]
 e, _, frame = C.pick_errors(both)
 check("east/north from lon/lat, not the grid columns",
-      (round(e[0][0], 2), round(e[0][1], 2), frame), (305.43, -69999.93, "ground"))
+      (round(e[0][0], 2), round(e[0][1], 2), frame), (-305.43, 69999.93, "ground"))
 check("same function as RIVAL's", C.ground_offset((86.5029, 16.3675), (86.5, 17.0)),
       H["ground_offset"]((86.5029, 16.3675), (86.5, 17.0)))
 check("an old CSV without lon/lat is differenced on its grid",
@@ -125,7 +125,7 @@ check("sensor sits beside the other ancillary columns",
                           "sensor", "date"])
 check("targeting mean and CE90 from the picks", (r1["n_points"], r1["mean_dx"],
                                                  r1["mean_dy"], r1["ce90"]),
-      ("2", "4.000", "2.000", f"{H['error_summary']([(3, 4), (5, 0)])['ce90']:.3f}"))
+      ("2", "-4.000", "-2.000", f"{H['error_summary']([(3, 4), (5, 0)])['ce90']:.3f}"))
 check("a product without BAND_META is still listed, ancillary blank",
       (r2["date"], r2["band_meta"], r2["n_points"]), ("", "", "2"))
 check("GCP centre in lon/lat when the CSV has it",
@@ -396,6 +396,15 @@ check("tifs without meta are still consolidated; a G1A name fills in the details
 
 check("extra sources from name=folder", C.parse_sources(["teamC=/x/c", "/y", "auto2 = /z"]),
       {"teamC": "/x/c", "source2": "/y", "auto2": "/z"})
+
+# CSVs with DX_Err / DY_Err: old ones (In - Ref) and new ones (Ref - In) agree
+old_sign = [{"In_X": "110", "In_Y": "205", "Ref_X": "100", "Ref_Y": "200",
+             "DX_Err": "10", "DY_Err": "5"}]
+new_sign = [{"In_X": "110", "In_Y": "205", "Ref_X": "100", "Ref_Y": "200",
+             "DX_Err": "-10", "DY_Err": "-5"}]
+check("written error columns: either sign comes out Ref - In",
+      (C.pick_errors(old_sign)[0], C.pick_errors(new_sign)[0]),
+      ([(-10.0, -5.0)], [(-10.0, -5.0)]))
 
 if failures:
     print(f"{len(failures)} FAILURE(S)")

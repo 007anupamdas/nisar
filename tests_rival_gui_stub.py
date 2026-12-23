@@ -1036,13 +1036,14 @@ win.table = _Rows([
 # so it runs on the grid frame (ground errors are tested in section 35)
 R.ERROR_FRAME = "grid"
 rows = win.export_rows()
-R.ERROR_FRAME = "ground"
+R.ERROR_FRAME = "auto"
 assert [r["row"] for r in rows] == [1, 4], [r["row"] for r in rows]
 print("\nexport skips half-marked and empty rows, keeping table numbering:",
       [r["row"] for r in rows])
-assert rows[0]["dx"] == 10.0 and rows[0]["dy"] == 7.0, rows[0]
-assert rows[1]["dx"] == 20.0 and rows[1]["dy"] == 0.0, rows[1]
-assert rows[1]["bearing"] == 90.0, rows[1]        # due east
+# Ref - In (mission sign): the reference lies 10 m west, 7 m south of the input
+assert rows[0]["dx"] == -10.0 and rows[0]["dy"] == -7.0, rows[0]
+assert rows[1]["dx"] == -20.0 and rows[1]["dy"] == 0.0, rows[1]
+assert rows[1]["bearing"] == 270.0, rows[1]       # the reference due west
 print("errors and bearings carried through:",
       [(r["dx"], r["dy"], r["bearing"]) for r in rows])
 
@@ -1920,7 +1921,7 @@ assert os.path.exists(stats_csv), "Export CSV wrote no statistics file"
 import csv as _csv
 got = {r["Statistic"]: r for r in _csv.DictReader(open(stats_csv, encoding="utf-8-sig"))}
 assert got["n_points"]["Value"] == "2", got["n_points"]
-assert got["mean_dx"]["Value"] == "4.000" and got["mean_dy"]["Value"] == "2.000"
+assert got["mean_dx"]["Value"] == "-4.000" and got["mean_dy"]["Value"] == "-2.000"   # Ref - In
 assert got["ce90"]["Value"] == f"{ce90:.3f}"
 assert got["working_crs"]["Value"] == "EPSG:32644"
 print("Export CSV writes picks_stats.csv beside it: n=2, mean, std, RMSE, CE90")
@@ -1931,7 +1932,7 @@ assert os.path.exists(os.path.join(out_dir, "quiver_stats.csv"))
 src = R.QCDashboard.save_shapefile.__code__.co_names
 assert "write_stats" in src, "Export SHP does not write the statistics file"
 print("Export SHP writes quiver_stats.csv beside the shapefile")
-R.ERROR_FRAME = "ground"
+R.ERROR_FRAME = "auto"
 shutil.rmtree(out_dir, ignore_errors=True)
 
 # the reference folder is remembered and loaded without asking
@@ -2660,7 +2661,8 @@ in_ll = _geod.fwd(ref_ll[0], ref_ll[1], math.degrees(math.atan2(300, -70000)),
 (ix, iy), (rx, ry) = _to_utm.transform(*in_ll), _to_utm.transform(*ref_ll)
 assert abs((ix - rx) - 300) > 1500, "the fixture lost the grid's rotation"
 dx, dy = win.pick_error(ix, iy, rx, ry)
-assert abs(dx - 300) < 0.01 and abs(dy + 70000) < 0.01, (dx, dy)
+# Ref - In (mission sign): the reference lies 300 m W, 70 km N of the input
+assert abs(dx + 300) < 0.01 and abs(dy - 70000) < 0.01, (dx, dy)
 print(f"\na true 300 m E / 70 km S error at the swath edge reads {ix - rx:+.0f} m E "
       f"on the zone-44 grid, and {dx:+.2f} m E / {dy:+.2f} m N on the ground")
 
@@ -2676,19 +2678,19 @@ class _T35:
 win.table = _T35()
 R.QTableWidgetItem = _Item
 win.calculate_error(0)
-assert abs(float(win.table.w[(0, 4)]) - 300) < 0.01, win.table.w
-assert abs(float(win.table.w[(0, 5)]) + 70000) < 0.01, win.table.w
+assert abs(float(win.table.w[(0, 4)]) + 300) < 0.01, win.table.w
+assert abs(float(win.table.w[(0, 5)]) - 70000) < 0.01, win.table.w
 rec = win.export_rows()[0]
-assert abs(rec["dx"] - 300) < 0.01 and abs(rec["bearing"] - (math.degrees(
-    math.atan2(300, -70000)) % 360)) < 1e-6, rec
-assert abs(win._ground_errors()[0][0] - 300) < 0.01
+assert abs(rec["dx"] + 300) < 0.01 and abs(rec["bearing"] - (math.degrees(
+    math.atan2(-300, 70000)) % 360)) < 1e-6, rec
+assert abs(win._ground_errors()[0][0] + 300) < 0.01
 print("the table, the export (dx, dy, true bearing) and the statistics all use it")
 
 R.ERROR_FRAME = "grid"
-assert win.pick_error(ix, iy, rx, ry) == (ix - rx, iy - ry)
-R.ERROR_FRAME = "ground"
+assert win.pick_error(ix, iy, rx, ry) == (rx - ix, ry - iy)
+R.ERROR_FRAME = "auto"
 win._to_lonlat = lambda x, y: None
-assert win.pick_error(ix, iy, rx, ry) == (ix - rx, iy - ry)
+assert win.pick_error(ix, iy, rx, ry) == (rx - ix, ry - iy)
 print("ERROR_FRAME='grid' or no lon/lat falls back to the grid difference")
 
 for d in (d1, d2, d3, d4, d5, d6):

@@ -263,6 +263,7 @@ def pick_errors(rows):
     written = bool(rows) and all(_num(_col(r, ("DX_Err", "DX Err", "Error X"))) is not None
                                  and _num(_col(r, ("DY_Err", "DY Err", "Error Y"))) is not None
                                  for r in rows if _col(r, PICK_COLUMNS["ix"]) not in (None, ""))
+    agree = 0.0
     for row in rows:
         try:
             ix, iy = float(_col(row, PICK_COLUMNS["ix"])), float(_col(row, PICK_COLUMNS["iy"]))
@@ -275,20 +276,27 @@ def pick_errors(rows):
         rlon, rlat = _num(_col(row, PICK_COLUMNS["ref_lon"])), _num(_col(row, PICK_COLUMNS["ref_lat"]))
         g = None
         if written:
-            errs.append((_num(_col(row, ("DX_Err", "DX Err", "Error X"))),
-                         _num(_col(row, ("DY_Err", "DY Err", "Error Y")))))
+            wx = _num(_col(row, ("DX_Err", "DX Err", "Error X")))
+            wy = _num(_col(row, ("DY_Err", "DY Err", "Error Y")))
+            errs.append((wx, wy))
+            agree += wx * (rx - ix) + wy * (ry - iy)     # > 0: already Ref - In
             kinds.add("as written")
             if lon is not None and lat is not None:
                 lonlats.append((lon, lat))
             continue
         if None not in (lon, lat, rlon, rlat):
             g = ground_offset((lon, lat), (rlon, rlat))
+            g = (-g[0], -g[1]) if g is not None else None   # Ref - In
         if g is not None:
             errs.append(g); kinds.add("ground")
         else:
-            errs.append((ix - rx, iy - ry)); kinds.add("grid")
+            errs.append((rx - ix, ry - iy)); kinds.add("grid")
         if lon is not None and lat is not None:
             lonlats.append((lon, lat))
+    if written and agree < 0:
+        # written before RIVAL took the mission sign (In - Ref, as the mission
+        # team's own test CSV): turned round, so old and new files agree
+        errs = [(-a, -b) for a, b in errs]
     frame = "mixed" if len(kinds) > 1 else (kinds.pop() if kinds else "")
     return errs, lonlats, frame
 
@@ -296,7 +304,8 @@ def pick_errors(rows):
 def read_picks(rows):
     """Fully marked picks from CSV dict-rows: (errors [(dx,dy)], lonlats [(lon,lat)]).
 
-    dx = In - Ref, recomputed from the coordinates; a row with either end
+    dx = Ref - In (the mission team's sign), recomputed from the coordinates;
+    a row with either end
     unset (blank or 0,0) is not a measurement and is skipped.
     """
     errs, lonlats = [], []
@@ -308,7 +317,7 @@ def read_picks(rows):
             continue
         if (ix == 0 and iy == 0) or (rx == 0 and ry == 0):
             continue
-        errs.append((ix - rx, iy - ry))
+        errs.append((rx - ix, ry - iy))
         lon, lat = _num(_col(row, PICK_COLUMNS["in_lon"])), _num(_col(row, PICK_COLUMNS["in_lat"]))
         if lon is not None and lat is not None:
             lonlats.append((lon, lat))

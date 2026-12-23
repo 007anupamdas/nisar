@@ -65,7 +65,7 @@ shapefile without one opens as 'unknown' and lands nowhere. dx/dy/mag stay
 metres on the working grid either way, so size a quiver marker in millimetres
 rather than map units:
 a point per pick at its input position, carrying in/ref coordinates in both map
-units and lon/lat, the error as dx/dy (In - Ref, as in the table and the CSV),
+units and lon/lat, the error as dx/dy (Ref - In, as in the table and the CSV),
 and its magnitude and compass bearing. Two scenes over one area export to two
 files that overlay directly, and quiver.py can read the lat/lon columns. In QGIS
 the arrows come from either a rotated marker (rotation = bearing, size = mag) or
@@ -416,7 +416,10 @@ CE90_METHOD = "empirical"
 #               ~1.6 deg from north 580 km from its central meridian, which at
 #               a 70 km error is ~300 m of magnitude and ~2 km moved between
 #               X and Y. Bearing is then a true bearing.
-#   "grid"   -- In - Ref on the working CRS, as before.
+#   "grid"   -- Ref - In on the working CRS.
+# Sign: every error is Ref - In (the mission team's convention): how far, and
+# which way, the reference lies from where the input put the feature -- the
+# correction to apply to the input.
 # The provisional reference mark always uses grid offsets: it moves a view on
 # that grid. A row whose ends cannot be put in lon/lat falls back to grid.
 ERROR_FRAME = "auto"
@@ -1284,7 +1287,8 @@ def is_meta_file(name):
 def quiver_row(index, ix, iy, rx, ry, in_lonlat=None, ref_lonlat=None, err=None):
     """One export record: the pick, its reference, and the error between them.
 
-    dx/dy are In - Ref, matching the table's own Error columns, the CSV export
+    dx/dy are Ref - In (the mission team's sign), matching the table's own
+    Error columns, the CSV export
     and the dqe_imw convention. quiver.py forms Ref - In, so an arrow drawn from
     these fields points the opposite way to one drawn from its x_err/y_err --
     negate, or read the arrow as the offset of the image from the truth.
@@ -1293,7 +1297,7 @@ def quiver_row(index, ix, iy, rx, ry, in_lonlat=None, ref_lonlat=None, err=None)
     drive a rotated marker directly. err, when given, is the (dx, dy) to use --
     ground east/north (see ERROR_FRAME) -- instead of the grid difference.
     """
-    dx, dy = err if err is not None else (ix - rx, iy - ry)
+    dx, dy = err if err is not None else (rx - ix, ry - iy)
     row = {
         "row": int(index),
         "in_x": float(ix), "in_y": float(iy),
@@ -1396,8 +1400,8 @@ def stats_rows(summary):
         return rows
     f = lambda v: f"{v:.3f}"
     rows += [
-        ("mean_dx", f(summary["mean_x"]), "m", "bias, In - Ref"),
-        ("mean_dy", f(summary["mean_y"]), "m", "bias, In - Ref"),
+        ("mean_dx", f(summary["mean_x"]), "m", "bias, Ref - In"),
+        ("mean_dy", f(summary["mean_y"]), "m", "bias, Ref - In"),
         ("std_dx", f(summary["std_x"]), "m", "sample std (n-1)"),
         ("std_dy", f(summary["std_y"]), "m", "sample std (n-1)"),
         ("rmse_dx", f(summary["rmse_x"]), "m", "about zero, bias included"),
@@ -1852,7 +1856,8 @@ def plot_look_vectors(rows, png, title="", st=None, extent=None, background=None
         bright = LinearSegmentedColormap.from_list(
             "rival_bright", [tuple(c / 255.0 for c in v) for v in VIRIDIS])
         un, uk = error_unit(float(d.max()) if len(d) else 0.0)
-        q = ax.quiver(x, y, -dx / 1000.0, -dy / 1000.0, d / uk, angles="xy",
+        # dx, dy are Ref - In: the arrow runs from the input to the reference
+        q = ax.quiver(x, y, dx / 1000.0, dy / 1000.0, d / uk, angles="xy",
                       scale_units="xy", scale=scale, units="inches", width=0.035,
                       cmap=bright, zorder=3)
         q.set_clip_on(False)        # an arrow at the scene's edge may run past the frame
@@ -2054,7 +2059,7 @@ def plot_look_vectors_qt(rows, png, title="", st=None, extent=None, background=N
     k = 0.06 * max(mw, mh) / dmax                # px per metre of error
 
     def arrow(a, dxm, dym, col, width=4.0):
-        b = QPointF(a.x() - dxm * k, a.y() + dym * k)
+        b = QPointF(a.x() + dxm * k, a.y() - dym * k)    # Ref - In: towards the reference
         p.setPen(QPen(col, width, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(a, b)
         ang = math.atan2(b.y() - a.y(), b.x() - a.x())
@@ -2095,7 +2100,7 @@ def plot_look_vectors_qt(rows, png, title="", st=None, extent=None, background=N
                f"Error ({un})")
     ref = float(10 ** math.floor(math.log10(dmax)))
     ka = QPointF(left + 0.72 * mw, cy + 6)
-    arrow(ka, -ref, 0.0, QColor(0, 0, 0), 3.0)      # points right, ref m long
+    arrow(ka, ref, 0.0, QColor(0, 0, 0), 3.0)       # points right, ref m long
     p.setPen(QColor(0, 0, 0))
     p.drawText(QRectF(ka.x() + ref * k + 10, cy - 5, 260, 22), Qt.AlignLeft | Qt.AlignVCenter,
                f"Arrow: {ref / uk:g} {un}")
@@ -3745,7 +3750,8 @@ class QCDashboard(QMainWindow):
         measured, and the point is then the input position unchanged -- the
         first pick has nothing to go on.
 
-        dx = In - Ref by the table's convention, so Ref = In - (dx, dy): if the
+        The offset here is In - Ref from the coordinates themselves (not the
+        table's Ref - In columns), so Ref = In - (dx, dy): if the
         references measured so far sat 30 m west and 10 m north of their inputs,
         the next provisional mark sits 30 m west and 10 m north of this one.
 
@@ -5251,7 +5257,7 @@ class QCDashboard(QMainWindow):
         return "grid" if getattr(self, "input_projected", False) is True else "ground"
 
     def pick_error(self, ix, iy, rx, ry):
-        """(dx, dy) In - Ref for one pair of picks, in the ERROR_FRAME.
+        """(dx, dy) Ref - In for one pair of picks, in the ERROR_FRAME.
 
         "ground": true east/north metres on WGS84 from the two picks' lon/lat
         (ground_offset), whatever UTM zone or grid the scene and the reference
@@ -5261,10 +5267,10 @@ class QCDashboard(QMainWindow):
         if self.error_frame() == "ground":
             a, b = self._to_lonlat(ix, iy), self._to_lonlat(rx, ry)
             if a and b:
-                g = ground_offset(a, b)
+                g = ground_offset(a, b)          # In - Ref, east/north at the reference
                 if g is not None:
-                    return g
-        return (ix - rx, iy - ry)
+                    return (-g[0], -g[1])        # Ref - In (mission sign)
+        return (rx - ix, ry - iy)
 
     def _ground_errors(self):
         """pick_error for every fully marked row: what the statistics use."""
@@ -5276,7 +5282,7 @@ class QCDashboard(QMainWindow):
         return out
 
     def calculate_error(self, row):
-        """The row's error columns: In - Ref, in the ERROR_FRAME.
+        """The row's error columns: Ref - In, in the ERROR_FRAME.
 
         Ground east/north metres by default (pick_error), so a scene whose
         swath spans several UTM zones is measured the same everywhere in it.
@@ -5292,7 +5298,7 @@ class QCDashboard(QMainWindow):
             if (ix or iy) and (rx or ry):
                 dx, dy = self.pick_error(ix, iy, rx, ry)
             else:
-                dx, dy = ix - rx, iy - ry
+                dx, dy = rx - ix, ry - iy
             self.table.setItem(row, 4, QTableWidgetItem(f"{dx:.3f}"))
             self.table.setItem(row, 5, QTableWidgetItem(f"{dy:.3f}"))
         except Exception:
@@ -5345,10 +5351,11 @@ class QCDashboard(QMainWindow):
                          f"  pixel col {nat[2]:.1f} line {nat[3]:.1f}"
                          f"  [{os.path.basename(self._ref_source(lyr))}]")
             print(line)
-        gx, gy = p.x() - q.x(), p.y() - q.y()
+        gx, gy = q.x() - p.x(), q.y() - p.y()            # Ref - In
         print(f"[TRACE]   grid error   dx {gx:.1f} dy {gy:.1f} "
               f"|{math.hypot(gx, gy):.1f}| m")
         g = ground_offset(a, b) if a and b else None
+        g = (-g[0], -g[1]) if g else None                 # Ref - In
         if g:
             print(f"[TRACE]   ground error dE {g[0]:.1f} dN {g[1]:.1f} "
                   f"|{math.hypot(*g):.1f}| m")

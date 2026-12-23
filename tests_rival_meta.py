@@ -339,17 +339,18 @@ check("empty folder", H["detect_reference_mode"]([]), None)
 row = H["quiver_row"](3, 325010.0, 1900007.0, 325000.0, 1900000.0,
                       (78.5, 17.2), (78.4999, 17.1999))
 check("row index is 1-based as passed", row["row"], 3)
-check("dx is In - Ref", row["dx"], 10.0)
-check("dy is In - Ref", row["dy"], 7.0)
+check("dx is Ref - In (mission sign)", row["dx"], -10.0)
+check("dy is Ref - In (mission sign)", row["dy"], -7.0)
 check("magnitude", round(row["mag"], 4), round((10.0 ** 2 + 7.0 ** 2) ** 0.5, 4))
 check("lon/lat carried for both sides",
       (row["in_lon"], row["in_lat"], row["ref_lon"], row["ref_lat"]),
       (78.5, 17.2, 78.4999, 17.1999))
 
 # bearing is a compass angle: 0 north, 90 east, so it can rotate a marker
+# input at the origin, reference at (dx, dy): the bearing points at the reference
 for (dx, dy), want in (((0, 1), 0.0), ((1, 0), 90.0),
                        ((0, -1), 180.0), ((-1, 0), 270.0)):
-    b = H["quiver_row"](1, dx, dy, 0.0, 0.0)["bearing"]
+    b = H["quiver_row"](1, 0.0, 0.0, dx, dy)["bearing"]
     check(f"bearing of ({dx},{dy})", round(b, 6), want)
 
 check("no lon/lat available -> None, not 0",
