@@ -48,9 +48,9 @@ EXTRA_FILES = ('CLOUD_INFO.json', 'TRUTH_CHECK.csv', 'CROSS_SUMMARY.csv')       
 UPLOAD_PATTERNS = ('CLOUD_PARAMS_*.txt',)                                          # --extras
 # Filter points' folders (cloud-free / filtered results) and what is taken from them, as
 # CLOUDMASKED_TRUTH_RANKING_1706.csv, FILTERED_CROSS_SUMMARY_1706.csv ...
-FILTER_FOLDERS = ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED')   # CLOUDFREE: the earlier name
+FILTER_FOLDERS = ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED', 'UNFILTERED')   # CLOUDFREE: the earlier name
 FILTER_FILES = ('TRUTH_RANKING.csv', 'CROSS_SUMMARY.csv', 'CLOUDMASKED_SUMMARY.csv', 'CLOUDFREE_SUMMARY.csv',
-                'FILTERED_SUMMARY.csv',
+                'FILTERED_SUMMARY.csv', 'UNFILTERED_SUMMARY.csv',
                 'TRUTH_CHECK.csv')
 
 
@@ -169,8 +169,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help='logs larger than this are cut into parts aa, ab, ... (default 0: whole)')
     ap.add_argument('--extras', action='store_true', help='also CLOUD_INFO, CLOUD_PARAMS, TRUTH_CHECK, CROSS_SUMMARY')
     ap.add_argument('--filtered', nargs='*', default=[], choices=list(FILTER_FOLDERS),
-                    help="also Filter points' results: CLOUDMASKED (and CLOUDFREE, its earlier name), FILTERED "
-                         "(default none)")
+                    help="also Filter points' results: CLOUDMASKED (and CLOUDFREE, its earlier name), FILTERED, "
+                         "UNFILTERED (no filter: the cross-check redone) (default none)")
     a = ap.parse_args(argv)
     rows = collect(a.folder, a.to, a.jobs, a.split_mb, a.filtered, a.extras)
     return 0 if rows else 1

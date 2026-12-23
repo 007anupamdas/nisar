@@ -1451,7 +1451,7 @@ class CollectDialog(QtWidgets.QDialog):
         f.addRow('', self.extras)
         hf = QtWidgets.QHBoxLayout()
         self.take = {}
-        for sub in ('CLOUDMASKED', 'FILTERED'):
+        for sub in ('CLOUDMASKED', 'FILTERED', 'UNFILTERED'):
             cb = QtWidgets.QCheckBox(sub)
             cb.setChecked(str(settings.value(f'collect_{sub}', 'false')).lower() == 'true')
             cb.setToolTip(f"Filter points' results in <job>/{sub}/" + (' (or CLOUDFREE/, its earlier name)' if sub == 'CLOUDMASKED' else '') + f", as {sub}_TRUTH_RANKING_<job>.csv ...")
@@ -1487,7 +1487,8 @@ class CollectDialog(QtWidgets.QDialog):
                      ('collect_to', self.to.text().strip()), ('collect_split', self.split.value()),
                      ('collect_CLOUDMASKED', self.take['CLOUDMASKED'].isChecked()),
                      ('collect_extras', self.extras.isChecked()),
-                     ('collect_FILTERED', self.take['FILTERED'].isChecked())):
+                     ('collect_FILTERED', self.take['FILTERED'].isChecked()),
+                     ('collect_UNFILTERED', self.take['UNFILTERED'].isChecked())):
             self.settings.setValue(k, v)
         self.accept()
 
@@ -1495,7 +1496,9 @@ class CollectDialog(QtWidgets.QDialog):
 class FilterDialog(QtWidgets.QDialog):
     """Filter finished jobs (automatch_job filter): matches on cloud and
     inside featureless areas (water bodies, uniform blobs) left out, the job
-    scored again into <job>/FILTERED/, with RIVAL_FINAL and the report."""
+    scored again into <job>/FILTERED/, with RIVAL_FINAL and the report. With
+    neither filter ticked nothing is left out: the job is scored and
+    cross-checked again with the settings below into <job>/UNFILTERED/."""
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -1520,6 +1523,9 @@ class FilterDialog(QtWidgets.QDialog):
         self.cloud.setChecked(True)
         self.interior = QtWidgets.QCheckBox('inside featureless areas (water, uniform blobs; their edges kept)')
         self.interior.setChecked(True)
+        for cb in (self.cloud, self.interior):
+            cb.setToolTip('Neither ticked: no filter -- every match kept, the job scored and cross-checked again '
+                          'with the settings below (blind, cells, agreement levels ...) into <job>/UNFILTERED/')
         f.addRow(self.cloud)
         self.classes = QtWidgets.QComboBox()
         self.classes.addItems(['as each job set it', 'thick cloud only', 'thick and thin cloud',
@@ -1549,9 +1555,15 @@ class FilterDialog(QtWidgets.QDialog):
         self.final_points.setRange(0, 1000)
         self.final_points.setValue(int(settings.value('filter_final_points', 24) or 24))
         self.final_points.setToolTip('Refined points over the scene (one per sub-tile); 0: none')
+        self.agree_levels = QtWidgets.QLineEdit(settings.value('filter_agree_levels', '') or '')
+        self.agree_levels.setMaximumWidth(80)
+        self.agree_levels.setPlaceholderText('off')
+        self.agree_levels.setToolTip('Also the consistent points where at least this many detectors agree, each '
+                                     'level its own RIVAL_CONSISTENT_<band>_<L>px_a<K>.csv (e.g. 3, 5, 8: compared '
+                                     'among the top 8, or the top above when larger). Empty: off')
         row2 = QtWidgets.QHBoxLayout()
         for label, wid in (('top', self.top), ('agreeing', self.agree), ('cells', self.cell_px),
-                           ('refined points', self.final_points)):
+                           ('refined points', self.final_points), ('agreeing levels', self.agree_levels)):
             row2.addWidget(QtWidgets.QLabel(label))
             row2.addWidget(wid)
         row2.addStretch(1)
@@ -1575,8 +1587,10 @@ class FilterDialog(QtWidgets.QDialog):
         if not os.path.isdir(self.folder.text().strip()):
             QtWidgets.QMessageBox.warning(self, 'Filter', 'Choose an existing job folder or folder of jobs.')
             return
-        if not (self.cloud.isChecked() or self.interior.isChecked()):
-            QtWidgets.QMessageBox.warning(self, 'Filter', 'Tick at least one filter.')
+        try:
+            self.levels()
+        except ValueError:
+            QtWidgets.QMessageBox.warning(self, 'Filter', 'Agreeing levels: whole numbers, e.g. 3, 5, 8')
             return
         self.settings.setValue('filter_folder', self.folder.text().strip())
         self.settings.setValue('filter_jobs', self.jobs.text().strip())
@@ -1588,11 +1602,23 @@ class FilterDialog(QtWidgets.QDialog):
             return
         for key, v in (('filter_top', self.top.value()), ('filter_agree', self.agree.value()),
                        ('filter_cell_px', self.cell_px.text()), ('filter_final_points', self.final_points.value()),
-                       ('filter_blind', 'true' if self.blind.isChecked() else 'false')):
+                       ('filter_blind', 'true' if self.blind.isChecked() else 'false'),
+                       ('filter_agree_levels', self.agree_levels.text().strip())):
             self.settings.setValue(key, v)
         self.settings.setValue('pack/share_local', self.share_local.text().strip())
         self.settings.setValue('pack/share_server', self.share_server.text().strip())
         self.accept()
+
+    def levels(self):
+        """The agreeing levels typed ([] when empty); ValueError when not whole numbers."""
+        import re as _re
+        return [int(v) for v in _re.split(r'[,\s;]+', self.agree_levels.text().strip()) if v]
+
+    def out_folder(self) -> str:
+        """Where the run writes in each job: CLOUDMASKED, FILTERED or UNFILTERED (no filter ticked)."""
+        import automatch_cloudfilter as CF
+        return CF.out_name_for([k for k, cb in (('cloud', self.cloud), ('interior', self.interior))
+                                if cb.isChecked()] or ())
 
     def args(self):
         import automatch_cross as X
@@ -1603,6 +1629,12 @@ class FilterDialog(QtWidgets.QDialog):
         a += ['--cell-px'] + [str(v) for v in (lv or [0])]
         if self.blind.isChecked():
             a += ['--rank-by', 'agreement']
+        try:
+            lv_a = self.levels()
+        except ValueError:
+            lv_a = []
+        if lv_a:
+            a += ['--agree-levels'] + [str(v) for v in lv_a]
         if self.jobs.text().strip():
             a += ['--jobs', self.jobs.text().strip()]
         if not self.cloud.isChecked():
@@ -3933,7 +3965,9 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             if code == 0 and png and os.path.exists(png):
                 self._open_path(png)
         elif kind == 'filter':
-            self.lbl_status.setText('Filter done: each job\'s FILTERED/ (RIVAL_FINAL, REPORT) — see Log.'
+            fdlg = getattr(self, '_last_filter_dialog', None)
+            sub = fdlg.out_folder() if fdlg is not None else 'FILTERED'
+            self.lbl_status.setText(f'Filter done: each job\'s {sub}/ (RIVAL_FINAL, REPORT) — see Log.'
                                     if code == 0 else 'Filter: not done — see Log.')
         elif kind == 'target':
             self.lbl_status.setText('Targeting done — see Log (TARGET_*.csv / .png / shapefiles'

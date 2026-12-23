@@ -36,6 +36,9 @@ does the same with two masks: cloud, and the interior of featureless areas
 (automatch_interior: the middle of water bodies and uniform blobs, their
 edges kept), into <job>/FILTERED/ (FILTERED_SUMMARY.csv, FILTERED_ALL.csv),
 and ends with the report (REPORT/: shapefiles, look vectors, statistics).
+With --no-cloud and --no-interior nothing is left out: the job is scored
+again and cross-checked with the settings given (--top, --cell-px,
+--rank-by, --agree-levels ...) into <job>/UNFILTERED/.
 """
 from __future__ import annotations
 
@@ -58,6 +61,13 @@ import pandas as pd  # noqa: E402
 # CLOUDFREE, its earlier name, is still read
 CLOUD_DIR = 'CLOUDMASKED'
 OLD_CLOUD_DIR = 'CLOUDFREE'
+NO_FILTER_DIR = 'UNFILTERED'      # Filter points with no filter: every match kept, the cross-check redone
+
+
+def out_name_for(kinds) -> str:
+    """Where Filter points writes for these filters: CLOUDMASKED (cloud only), FILTERED, UNFILTERED (none)."""
+    kinds = tuple(kinds or ())
+    return CLOUD_DIR if kinds == ('cloud',) else 'FILTERED' if kinds else NO_FILTER_DIR
 
 
 def cloud_dir(job_dir: str) -> str:
@@ -208,12 +218,12 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
     T.restore_names(job_dir)
     with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
         job = json.load(f)
-    out_name = out_name or (CLOUD_DIR if kinds == ('cloud',) else 'FILTERED')
+    out_name = out_name or out_name_for(kinds)
     out = os.path.join(job_dir, out_name)
     os.makedirs(out, exist_ok=True)
     classes = [int(c) for c in (classes or job.get('cloud_mask_classes') or [1])]
     dilate_px = int(job.get('cloud_dilate_px') or 2) if dilate_px is None else int(dilate_px)
-    row: Dict = {'job': name, 'filters': '+'.join(kinds)}
+    row: Dict = {'job': name, 'filters': '+'.join(kinds) or 'none'}
     crs = T.working_crs_of(job_dir)
     samplers = []
     if 'cloud' in kinds:
@@ -272,7 +282,8 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                        max_points=X._job_max_points(job_dir),
                        ranking_csv=os.path.join(out, 'TRUTH_RANKING.csv'),
                        final_points=c.get('final_points'), cell_px=c.get('cell_px'),
-                       rank_by=c.get('rank_by') or 'auto')
+                       rank_by=c.get('rank_by') or 'auto', agree_levels=c.get('agree_levels'),
+                       agree_top=c.get('agree_top'))
             for ch, r in xr.items():
                 row[f'cross_{ch}_points'] = r.get('points')
                 if r.get('truth_rmse_m') is not None:
@@ -294,10 +305,10 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                 'rmse_after_m': after.get('rmse_m'), 'reached_after': after.get('reached'),
                 'truth': bool(truth_csv)})
     pd.DataFrame([row]).to_csv(os.path.join(out, f'{out_name}_SUMMARY.csv'), index=False)
-    print(f"[Filter] {name}: " + '; '.join(
+    print(f"[Filter] {name}: " + ('; '.join(
               ([f"{row.get('cloud_pct')} % cloud ({row.get('cloud_method')})"] if 'cloud' in kinds else [])
               + ([f"{row.get('interior_pct')} % featureless interior"] if 'interior' in kinds else []))
-          + f"; {row['rejected_pct']} % of the matches rejected"
+              + f"; {row['rejected_pct']} % of the matches rejected" if kinds else 'no filter: every match kept')
           + (f"; best {before.get('rmse_m')} m ({before.get('reached')}) -> {after.get('rmse_m')} m "
              f"({after.get('reached')}): {after.get('config')}" if truth_csv else '; no ground truth: cross-check only')
           + f' -> {out}', flush=True)
@@ -307,8 +318,8 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
 def batch(folder: str, jobs: str = '', **kw) -> pd.DataFrame:
     """filter_job for one job folder, or every finished job under folder
     (CLOUDMASKED_ALL.csv / FILTERED_ALL.csv there)."""
-    kinds = tuple(kw.get('kinds') or ('cloud',))
-    all_name = (CLOUD_DIR if kinds == ('cloud',) else 'FILTERED') + '_ALL.csv'
+    kinds = tuple(kw.get('kinds') if kw.get('kinds') is not None else ('cloud',))
+    all_name = out_name_for(kinds) + '_ALL.csv'
     import automatch_cross as X
     import automatch_truth as T
     T.restore_names(folder)                  # files renamed _<job> to be copied: the usual names back
@@ -357,15 +368,20 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
                     help='cross-check: the top configurations by the truth ranking when the job has one (auto), or '
                          'never by the truth (agreement: blind, to compare with another tool fairly)')
     if 'interior' in kinds:
-        ap.add_argument('--no-cloud', action='store_true', help='only the interior filter')
-        ap.add_argument('--no-interior', action='store_true', help='only the cloud filter')
+        ap.add_argument('--no-cloud', action='store_true', help='no cloud filter (with --no-interior: no filter at '
+                                                                 'all, the cross-check redone into UNFILTERED/)')
+        ap.add_argument('--no-interior', action='store_true', help='no interior filter')
+        ap.add_argument('--agree-levels', type=int, nargs='+', default=None,
+                        help='cross-check: also the consistent points where at least this many detectors agree, '
+                             'each level its own RIVAL_CONSISTENT_<band>_<L>px_a<K>.csv (e.g. 3 5 8)')
+        ap.add_argument('--agree-top', type=int, default=None,
+                        help='with --agree-levels: how many detectors are compared (default: --top, at least the '
+                             'largest level)')
         ap.add_argument('--edge-px', type=float, default=None,
                         help='interior: farther than this from any textured pixel (input pixels, default 4)')
     a = ap.parse_args(argv)
-    if 'interior' in kinds:
+    if 'interior' in kinds:             # both off: no filter, the job scored and cross-checked again
         kinds = tuple(k for k in ('cloud', 'interior') if not getattr(a, f'no_{k}'))
-        if not kinds:
-            ap.error('--no-cloud and --no-interior leave nothing to filter')
     import automatch_cross as X
     import automatch_job as J
     X.SHARE = (a.share_local, a.share_server)
@@ -379,7 +395,9 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     io = {'edge_px': a.edge_px} if getattr(a, 'edge_px', None) is not None else None
     batch(a.folder, a.jobs, overrides=over, classes=a.classes, dilate_px=a.dilate,
           cross={'top_n': a.top, 'min_agree': a.min_agree, 'cell_km': a.cell_km, 'cell_px': a.cell_px,
-                 'final_points': a.final_points, 'rank_by': a.rank_by}, kinds=kinds,
+                 'final_points': a.final_points, 'rank_by': a.rank_by,
+                 'agree_levels': getattr(a, 'agree_levels', None), 'agree_top': getattr(a, 'agree_top', None)},
+          kinds=kinds,
           interior_opts=io)
     return 0
 

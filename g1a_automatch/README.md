@@ -364,10 +364,16 @@ in the job folder). For finished jobs, workstation or server: Tools →
 — cloud and interior masks, the job scored again into `<job>/FILTERED/`
 (ranking, consistent points per agreement level, final and rigid picks, the
 product-named CSVs, REPORT, FILTERED_SUMMARY.csv; FILTERED_ALL.csv for a
-folder of jobs). The dialog has the same settings under *Consistent points*.
-Without filtering, `python automatch_cross.py <job> --cell-px 64 128
---final-points 24` (or `<folder of jobs> --batch --jobs 1064-1080
---recompute`) redoes only the consistent points and final picks.
+folder of jobs). The dialog has the same settings under *Consistent points*,
+with *agreeing levels* (e.g. `3, 5, 8`: `--agree-levels`, the consistent points
+where at least that many detectors agree, each level its own file). With
+neither filter ticked (`--no-cloud --no-interior`) nothing is left out: the
+job is scored and cross-checked again with those settings (blind pick, cells,
+agreeing levels ...) into `<job>/UNFILTERED/`, beside FILTERED/ to compare, its
+own files untouched (Collect takes it with *UNFILTERED*). `python
+automatch_cross.py <job> --cell-px 64 128 --final-points 24` (or `<folder of
+jobs> --batch --jobs 1064-1080 --recompute`) redoes the same in the job folder
+itself.
 
 **Window sizes: auto or given.** In the full window, *auto (by sensor)*
 (ticked by default) chooses each run's window from the input's name, the same

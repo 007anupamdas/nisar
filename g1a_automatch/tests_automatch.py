@@ -749,6 +749,16 @@ def test_e2e_cloudfilter(tmp):
     check('cloudfilter: a mask hiding the whole scene is not applied (nothing rejected, said so)',
           (row_all.get('cloud_applied'), row_all.get('masked_share'), (row_all.get('rejected_pct') or 0) == 0,
            'NOT APPLIED' in _buf.getvalue()), (False, 1.0, True, True))
+    with _cl.redirect_stdout(_io.StringIO()) as _buf:
+        row_none = CF.filter_job(out, cross={'top_n': 0}, kinds=())
+        code_none = CF.main([out, '--no-cloud', '--no-interior', '--top', '0'], kinds=('cloud', 'interior'))
+    nf = os.path.join(out, 'UNFILTERED')
+    check('filter with no filter (--no-cloud --no-interior): every match kept, the job scored again into '
+          'UNFILTERED/ (its own files untouched), said so; the command runs',
+          (row_none.get('filters'), row_none.get('rejected_pct'), os.path.exists(os.path.join(nf, 'TRUTH_RANKING.csv')),
+           os.path.exists(os.path.join(nf, 'UNFILTERED_SUMMARY.csv')), 'no filter: every match kept' in _buf.getvalue(),
+           code_none, os.path.getmtime(os.path.join(out, 'TRUTH_RANKING.csv')) == before),
+          ('none', 0.0, True, True, True, 0, True))
 
 
 def test_target(tmp):
@@ -2814,6 +2824,32 @@ def test_gui_dialog():
               'tool)', ('--rank-by' in fb0, fb1[fb1.index('--rank-by') + 1] if '--rank-by' in fb1 else ''),
               (False, 'agreement'))
         fdlg.close()
+        fn = G.FilterDialog(w.settings, w)           # not through filter_dialog: accepting must not start a run here
+        fn.folder.setText(tempfile.gettempdir())
+        fn.cloud.setChecked(False)
+        fn.interior.setChecked(False)
+        fn.agree_levels.setText('3, 5, 8')
+        warned = []
+        orig_w = G.QtWidgets.QMessageBox.warning
+        G.QtWidgets.QMessageBox.warning = staticmethod(lambda *a_, **k_: warned.append(a_[-1]))
+        try:
+            fn._ok()
+            no_filter = (fn.result() == int(G.QtWidgets.QDialog.DialogCode.Accepted
+                                             if hasattr(G.QtWidgets.QDialog, 'DialogCode') else G.QtWidgets.QDialog.Accepted),
+                         list(warned))
+            fna = fn.args()
+            fn.agree_levels.setText('3, five')
+            fn.setResult(0)
+            fn._ok()
+            bad = (fn.result(), len(warned))
+        finally:
+            G.QtWidgets.QMessageBox.warning = orig_w
+        check('gui: Filter points runs with neither filter ticked (every match kept, the cross-check redone into '
+              'UNFILTERED/); agreeing levels go to it; levels that are not numbers are refused',
+              (no_filter, '--no-cloud' in fna and '--no-interior' in fna, fn.out_folder(),
+               fna[fna.index('--agree-levels') + 1:fna.index('--agree-levels') + 4], bad),
+              ((True, []), True, 'UNFILTERED', ['3', '5', '8'], (0, 1)))
+        fn.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
               (bool(tcmd) and tcmd[-1].replace('\\', '/').endswith('gcp_train/gcp_train_gui.py'),
