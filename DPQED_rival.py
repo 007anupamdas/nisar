@@ -1857,14 +1857,26 @@ def plot_look_vectors(rows, png, title="", st=None, extent=None, background=None
             "rival_bright", [tuple(c / 255.0 for c in v) for v in VIRIDIS])
         un, uk = error_unit(float(d.max()) if len(d) else 0.0)
         # dx, dy are Ref - In: the arrow runs from the input to the reference
-        q = ax.quiver(x, y, dx / 1000.0, dy / 1000.0, d / uk, angles="xy",
-                      scale_units="xy", scale=scale, units="inches", width=0.035,
-                      cmap=bright, zorder=3)
+        if TRUTH_COLOUR:
+            tc = tuple(c / 255.0 for c in TRUTH_COLOUR)
+            q = ax.quiver(x, y, dx / 1000.0, dy / 1000.0, angles="xy",
+                          scale_units="xy", scale=scale, units="inches", width=0.035,
+                          color=tc, zorder=3)
+        else:
+            q = ax.quiver(x, y, dx / 1000.0, dy / 1000.0, d / uk, angles="xy",
+                          scale_units="xy", scale=scale, units="inches", width=0.035,
+                          cmap=bright, zorder=3)
         q.set_clip_on(False)        # an arrow at the scene's edge may run past the frame
         ax.scatter(x, y, s=14, c="white", edgecolors="0.35", linewidths=0.6, zorder=4)
-        cb = fig.colorbar(q, cax=cax, orientation="horizontal" if wide else "vertical")
-        cb.ax.tick_params(labelsize=8)
-        cb.ax.set_title(f"Error ({un})", fontsize=9, loc="left" if wide else "center")
+        if TRUTH_COLOUR:
+            cax.set_visible(False)
+            fig.text(cax_r[0] + cax_r[2] * (0.5 if wide else 0.0), cax_r[1] + cax_r[3] / 2,
+                     f"\u2192  Truth points ({len(x)})", color=tc, fontsize=11,
+                     fontweight="bold", ha="center" if wide else "left", va="center")
+        else:
+            cb = fig.colorbar(q, cax=cax, orientation="horizontal" if wide else "vertical")
+            cb.ax.tick_params(labelsize=8)
+            cb.ax.set_title(f"Error ({un})", fontsize=9, loc="left" if wide else "center")
         ref = float(10 ** np.floor(np.log10(dmax)))
         ax.quiverkey(q, key_xy[0], key_xy[1], ref / 1000.0, f"Arrow: {ref / uk:g} {un}",
                      labelpos="E", coordinates="figure", color="k")
@@ -1923,6 +1935,11 @@ def plot_look_vectors(rows, png, title="", st=None, extent=None, background=None
 
 # Bright only -- no dark end -- so every arrow stands out on the scene:
 # cyan (smallest error) -> green -> yellow -> orange -> red (largest).
+# The plotted points are the truth picks: drawn in magenta, one colour (the
+# arrow key gives the length scale). TRUTH_COLOUR = None colours them by error
+# size instead (cyan .. red, with a colour scale).
+TRUTH_COLOUR = (255, 0, 255)
+
 VIRIDIS = ((0, 200, 255), (0, 220, 120), (255, 230, 0), (255, 140, 0), (255, 40, 40))
 
 
@@ -2073,7 +2090,8 @@ def plot_look_vectors_qt(rows, png, title="", st=None, extent=None, background=N
     for r, dd in zip(rows, d):
         a = px(r["in_x"], r["in_y"])
         t = (dd - dmin) / (dmax - dmin) if dmax > dmin else 1.0
-        arrow(a, r["dx"], r["dy"], QColor(*_viridis(t)))
+        arrow(a, r["dx"], r["dy"],
+              QColor(*TRUTH_COLOUR) if TRUTH_COLOUR else QColor(*_viridis(t)))
         p.setBrush(QBrush(QColor(255, 255, 255)))
         p.setPen(QPen(QColor(90, 90, 90), 1))
         p.drawEllipse(a, 4.0, 4.0)
@@ -2081,23 +2099,34 @@ def plot_look_vectors_qt(rows, png, title="", st=None, extent=None, background=N
     # colour scale and arrow key
     cy = top + mh + 68
     cx0, cw = left + 0.35 * mw, 0.3 * mw          # a small scale
+    un, uk = error_unit(max(d) if d else 0.0)
+    if TRUTH_COLOUR:                              # one colour: a legend, no scale
+        lf = QFont("Sans", 14)
+        lf.setBold(True)
+        p.setFont(lf)
+        arrow(QPointF(cx0 + cw / 2 - 120, cy + 6), 1.0 / k * 40, 0.0,
+              QColor(*TRUTH_COLOUR), 4.0)
+        p.setPen(QColor(*TRUTH_COLOUR))
+        p.drawText(QRectF(cx0 + cw / 2 - 70, cy - 8, 400, 28),
+                   Qt.AlignLeft | Qt.AlignVCenter, f"Truth points ({len(rows)})")
+        p.setFont(font)
     p.setRenderHint(QPainter.Antialiasing, False)
-    for i in range(int(cw)):
+    for i in (range(int(cw)) if not TRUTH_COLOUR else ()):
         p.setPen(QPen(QColor(*_viridis(i / max(cw - 1, 1))), 1))
         p.drawLine(QPointF(cx0 + i, cy), QPointF(cx0 + i, cy + 12))
     p.setRenderHint(QPainter.Antialiasing, True)
     p.setPen(QPen(QColor(0, 0, 0), 1))
     p.setBrush(Qt.NoBrush)
-    p.drawRect(QRectF(cx0, cy, cw, 12))
-    if dmax - dmin < 1e-6:
-        dmin = max(dmax - 1.0, 0.0)
-    un, uk = error_unit(max(d) if d else 0.0)
-    for v in _nice_ticks(dmin / uk, dmax / uk, 6):
-        xx = cx0 + (v * uk - dmin) / max(dmax - dmin, 1e-9) * cw
-        p.drawLine(QPointF(xx, cy + 12), QPointF(xx, cy + 17))
-        p.drawText(QRectF(xx - 50, cy + 17, 100, 22), Qt.AlignHCenter, f"{v:g}")
-    p.drawText(QRectF(cx0 - 260, cy - 5, 250, 22), Qt.AlignRight | Qt.AlignVCenter,
-               f"Error ({un})")
+    if not TRUTH_COLOUR:
+        p.drawRect(QRectF(cx0, cy, cw, 12))
+        if dmax - dmin < 1e-6:
+            dmin = max(dmax - 1.0, 0.0)
+        for v in _nice_ticks(dmin / uk, dmax / uk, 6):
+            xx = cx0 + (v * uk - dmin) / max(dmax - dmin, 1e-9) * cw
+            p.drawLine(QPointF(xx, cy + 12), QPointF(xx, cy + 17))
+            p.drawText(QRectF(xx - 50, cy + 17, 100, 22), Qt.AlignHCenter, f"{v:g}")
+        p.drawText(QRectF(cx0 - 260, cy - 5, 250, 22), Qt.AlignRight | Qt.AlignVCenter,
+                   f"Error ({un})")
     ref = float(10 ** math.floor(math.log10(dmax)))
     ka = QPointF(left + 0.72 * mw, cy + 6)
     arrow(ka, ref, 0.0, QColor(0, 0, 0), 3.0)       # points right, ref m long
