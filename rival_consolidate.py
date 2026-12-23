@@ -614,7 +614,11 @@ def date_from_product_folder(folders, pid):
 
 BY_DATE_COLUMNS = ["date", "source", "n_products", "n_points", "mean_dx", "mean_dy",
                    "std_dx", "std_dy", "rmse_dx", "rmse_dy", "rmse_radial",
-                   "max_radial", "ce90", "products"]
+                   "max_radial", "ce90", "ce90_nssda", "ce90_note", "products"]
+CE90_NOTE = ("ce90: empirical -- 90th percentile of the day's radial errors "
+             "(sorted, index floor(0.9 (n-1))), as the mission team; ce90_nssda: "
+             "2.146 x sqrt((rmse_dx^2 + rmse_dy^2) / 2), assumes zero-mean "
+             "circular errors")
 
 
 def summarise_by_date(rows):
@@ -631,7 +635,8 @@ def summarise_by_date(rows):
     for (date, source), g in sorted(groups.items()):
         st = error_summary(g["errs"])
         row = {"date": date, "source": source, "n_products": len(g["products"]),
-               "n_points": st["n"], "products": " ".join(g["products"])}
+               "n_points": st["n"], "products": " ".join(g["products"]),
+               "ce90_note": CE90_NOTE if st["n"] else ""}
         if st["n"]:
             row.update({k: _fmt(st[v]) for k, v in (
                 ("mean_dx", "mean_x"), ("mean_dy", "mean_y"), ("std_dx", "std_x"),

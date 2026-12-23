@@ -406,6 +406,12 @@ check("written error columns: either sign comes out Ref - In",
       (C.pick_errors(old_sign)[0], C.pick_errors(new_sign)[0]),
       ([(-10.0, -5.0)], [(-10.0, -5.0)]))
 
+_bd = C.summarise_by_date([{"date": "11-11-2026", "source": "manual", "product_id": "P",
+                            "band": "", "_errs": [(1.0, 0.0), (2.0, 0.0), (10.0, 0.0)]}])[0]
+check("by-date summary: empirical CE90, the formula beside it, and the note saying so",
+      (_bd["ce90"], _bd["ce90_nssda"], _bd["ce90_note"].startswith("ce90: empirical")),
+      ("2.000", f"{2.146 * ((1 + 4 + 100) / 3 / 2) ** 0.5:.3f}", True))
+
 if failures:
     print(f"{len(failures)} FAILURE(S)")
     for x in failures:
