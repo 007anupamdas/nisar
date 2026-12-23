@@ -62,6 +62,10 @@ MODES = {'fastest': {'top_n': 5, 'agree': 3},
          'medium': {'top_n': 20, 'agree': 4},
          'slow': {'top_n': 30, 'agree': 4}}
 MODE_ALIASES = {'accurate': 'fast', 'most accurate': 'medium'}      # the earlier names
+# The run window offers the tiers up to medium (the top 20 of the ranked list): no slow
+# tier; its tiers and auto steps all run in the output folder, each adding the next
+# detectors down the list (the ones run before are reused there).
+RUN_MODES = ('fastest', 'fast', 'medium')
 # Auto: a ladder up the ranked list. Each step runs the top N and asks K of
 # them to agree; it passes when the cross-check is reliable and the final
 # points fill at least AUTO_TILE_SHARE of the sub-tiles (finest level), else

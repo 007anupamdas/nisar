@@ -233,6 +233,15 @@ and choose the one truth file:
   ground give none), so the count grows with it. Several at once read the
   matches only once: `--final-points 500 1000` writes
   `RIVAL_FINAL_<band>_<L>px.csv` (500 tiles) and `..._<L>px_n1000.csv`.
+- **How many detectors agree:** `--agree-levels 3 5 8` also writes, at each
+  cell level, the consistent points where at least 3, 5 and 8 detectors agree,
+  each in its own `RIVAL_CONSISTENT_<band>_<L>px_a<K>.csv` (nested: an a8 point
+  is in a5 and a3 too), with their truth scores in `CROSS_SUMMARY.csv`. They
+  are compared among the top `--agree-top` detectors (default: `--top`, at
+  least the largest level; 8 of the top 8 means all of them agree), one
+  configuration each, picked as the top ones are; the usual files keep `--top`.
+  The cell size is `--cell-px` as usual, and there is no lower limit
+  (`--cell-px 12 24` works).
 - **Scoring:** at each truth point, each file's error from its points within
   5 km (`--radius-km`; a local plane), else from a robust surface over all its
   points, minus the truth: truth RMSE, how many truth points it reaches, and
@@ -276,7 +285,7 @@ Nothing from gcp_train is imported: only its files are read.
 
 **Queue** (run window): *Add to queue* keeps the window's settings as they
 are (input, output, band, preset, cloud threshold, ...) with what to do (Run,
-Run auto, Run tiers up to the preset, Run all 4 tiers); *Run the queue* runs them one after another, Stop
+Run auto, Run tiers up to the preset, Run all 3 tiers); *Run the queue* runs them one after another, Stop
 pauses it, *Load* puts a queued run's settings back in the window. The queue
 is kept between sessions. **sure ≥** beside *mask clouds* is the cloud mask
 threshold (`cloud_min_confidence`, 0.7).
@@ -288,11 +297,11 @@ agreement level), `..._<band>_<L>px.csv` per level, `..._<L>px_rigid.csv` and
 already starts with it).
 
 **Run auto** climbs the ranked list: top 3 with 2 agreeing; if that fails,
-top 5 with 3; then top 10 with 5; then top 20 with 5 (each into
-`<output>/auto_topN_agreeK`, one cache, so a step only adds detectors). A step
-passes when the cross-check is reliable and the final points fill 80 % of the
-sub-tiles at the finest level. `AUTO_PRESET.txt` lists each step and the one
-chosen.
+top 5 with 3; then top 10 with 5; then top 20 with 5. All in the output folder:
+each step adds the next detectors down the list (the ones run before are
+reused there) and its results replace the step before's. A step passes when
+the cross-check is reliable and the final points fill 80 % of the sub-tiles at
+the finest level. `AUTO_PRESET.txt` lists each step and the one chosen.
 
 | Tier | MV | HS | HV |
 |---|---|---|---|
@@ -465,13 +474,15 @@ deviation the sample one, as RIVAL's. A title too long for a narrow scene's
 figure moves or wraps to stay on the page. The detector plots put their
 method on a line of its own under the title.
 
-**Several presets on one input.** In the run window, the tiers button runs
-the presets from fastest up to the one chosen under **Preset** (*medium*:
-fastest, fast and medium, no slow; *slow*: all four) one after another into
-`<output>/fastest`, `/fast`, `/medium`, `/slow`, with one cache
-(`<output>/_cache`): references, pairs, the extracted band and the cloud mask
-are made once, and a detector one preset ran is reused by the next (its match
-folders copied in). **Refined points** sets `final_points` (24). A
+**Several presets on one input.** The run window offers no slow tier: its
+presets are fastest, fast and medium (the top 5, 10 and 20 of the sensor's
+ranked list). The tiers button runs them from fastest up to the one chosen
+under **Preset** (*medium*: all three) one after another, all in the output
+folder: each tier adds the next detectors down the ranked list, the ones run
+before are reused there, and its results replace the tier before's
+(`TIERS.txt` lists the tiers run). One cache (`<output>/_cache`): references,
+pairs, the extracted band and the cloud mask are made once. To compare tiers
+side by side, run each preset into its own output folder. **Refined points** sets `final_points` (24). A
 pixel-interleaved cube (the 256-band HS) has its matched band extracted once,
 in one pass, so the pairs no longer read through every band.
 

@@ -815,6 +815,58 @@ def test_target(tmp):
           ('MV', '/c1', '/l8', '/l8', 'C3'))
 
 
+def cross_agree_levels_check(tmp):
+    """cross --agree-levels 3 5 8: the consistent points split by how many
+    detectors agree, each level its own file, among a pool of at least the
+    largest level (8 of 8: all agree). Where only 3 agree (the others scattered
+    around them), a point is in the 3+ file alone; where 5 agree, in 3+ and 5+;
+    where all 8 agree, in all three. The main outputs keep the top 5."""
+    import contextlib
+    import io
+    import numpy as np
+    import pandas as pd
+    import automatch_cross as X
+    rng = np.random.default_rng(21)
+    cell = 20000.0                                   # 2000 px x 10 m: 20 km cells, 15 x 15 over the scene
+    wrong_nw = {'d': -4000.0, 'e': -2000.0, 'f': 2000.0, 'g': 4000.0, 'h': 6000.0}    # only a, b, c right
+    wrong_sw = {'f': -2000.0, 'g': 2000.0, 'h': 4000.0}                              # a .. e right
+
+    def cfg(det):
+        n = 6000
+        E, N = rng.uniform(0, 300000, n), rng.uniform(0, 300000, n)
+        dE, dN = 500 + rng.normal(0, 15, n), -300 + rng.normal(0, 15, n)
+        west, north = E < 140000, N >= 140000
+        dE = dE + np.where(west & north, wrong_nw.get(det, 0.0), 0.0) + np.where(west & ~north, wrong_sw.get(det, 0.0), 0.0)
+        return {'channel': 'band3', 'sweep': 'win512_nfauto', 'detector': det, 'matcher': 'm', 'ransac': 'magsac45',
+                'points': pd.DataFrame({'E': E, 'N': N, 'dE': dE, 'dN': dN, 'x1-map': E, 'y1-map': N,
+                                        'x2-map': E - dE, 'y2-map': N - dN, 'source_file': det})}
+    out = os.path.join(tmp, 'agree_levels_job')
+    os.makedirs(out, exist_ok=True)
+    with contextlib.redirect_stdout(io.StringIO()) as so:
+        res = X.run(out, 5, 3, 25.0, working_crs='EPSG:32644', cfgs=[cfg(d) for d in 'abcdefgh'], cell_px=[2000],
+                    final_points=0, agree_levels=[3, 5, 8])['band3']
+
+    def region(k):
+        f = os.path.join(out, f'RIVAL_CONSISTENT_band3_2000px_a{k}.csv')
+        if not os.path.exists(f):
+            return set()
+        d = pd.read_csv(f)
+        return {('w' if x < 140000 else 'e') + ('n' if y >= 140000 else 's') for x, y in zip(d['In_X'], d['In_Y'])}
+    check('cross agree levels: the points where 3+, 5+ and 8+ of 8 detectors agree, each its own file: 3+ '
+          'everywhere, 5+ not where only 3 agree, 8+ only where all agree; nested counts; the pool 8, the main '
+          'pick still the top 5',
+          (res['agree_pool'], res['top_n'], sorted(region(3)), sorted(region(5)), sorted(region(8)),
+           res['consistent_points_2000px_a3'] > res['consistent_points_2000px_a5'] > res['consistent_points_2000px_a8'] > 0,
+           '8+ of the top 8 agreeing' in so.getvalue()),
+          (8, 5, ['en', 'es', 'wn', 'ws'], ['en', 'es', 'ws'], ['en', 'es'], True, True))
+    with contextlib.redirect_stdout(io.StringIO()) as so:
+        X.run(out, 5, 3, 25.0, working_crs='EPSG:32644', cfgs=[cfg(d) for d in 'abcdef'], cell_px=[2000],
+              final_points=0, agree_levels=[3, 8])
+    check('cross agree levels: more agreeing than detectors compared is said, not written',
+          ('8+ agreeing: not possible, only 6 detectors compared' in so.getvalue(),
+           os.path.exists(os.path.join(out, 'RIVAL_CONSISTENT_band3_2000px_a3.csv'))), (True, True))
+
+
 def test_cross_levels(tmp):
     """cross on a finished job: an agreement level each (64 and 128 px), a
     consistent set and a final pick from each; the report plots every set."""
@@ -1935,7 +1987,7 @@ def test_gui_run(tmp):
           ((True, True), [], True, True, False))
     w.queue_edit(nq + 1)                             # edit /q/out_a in place: band 3 -> 5, auto -> Run
     w.bands.setText('5')
-    w.queue_what.setCurrentText('Run all 4 tiers')
+    w.queue_what.setCurrentText('Run all 3 tiers')
     w.queue_save()
     w.queue_list.setCurrentRow(nq)
     w.queue_down()
@@ -1943,7 +1995,10 @@ def test_gui_run(tmp):
               w._wq[nq + 1]['fields']['output'], len(w._wq) - nq, w.btn_q_save.isVisibleTo(w))
     check('run window: a queued run edited in place (its settings and what to do saved back in its place), '
           'moved down',
-          edited, ('/q/out_a', '5', 'Run all 4 tiers', '/q/out_b', 2, False))
+          edited, ('/q/out_a', '5', 'Run all 3 tiers', '/q/out_b', 2, False))
+    check('run window: an earlier queue\'s \'Run all 4 tiers\' and slow preset read as all 3 tiers and medium',
+          (G.queue_what('Run all 4 tiers'), G.run_mode('slow'), G.run_mode('accurate'), G.run_mode('fastest')),
+          ('Run all 3 tiers', 'medium', 'fast', 'fastest'))
     tdir = os.path.join(tmp, 'rw_truth', '269468481121')
     os.makedirs(tdir, exist_ok=True)
     import pandas as _pdt
@@ -1998,23 +2053,40 @@ def test_gui_run(tmp):
           ('12.5 min' in txt, '64px: 22 final points (22 of 24 tiles), 55 % fit one offset' in txt, box.isVisible()),
           (True, True, True))
     box.close()
-    jf = w.job('fastest', 'fastest')
-    check('run window: run all 4: each tier into its subfolder, one shared cache, its own top X / Y, refined points, '
-          'agreement cells',
-          (os.path.basename(jf['output_dir']), jf['temp_dir'] == os.path.join(tmp, 'out_runwin', '_cache'),
-           jf['cross_top_n'], jf['final_points'], jf['cross_cell_px'], [m.replace(' ', '_') for m in G.P.MODES]),
-          ('fastest', True, 3, 24, [32, 96], ['fastest', 'fast', 'medium', 'slow']))
+    jf = w.job('fastest')
+    started = []
+    orig_start = w.start
+    w.start = lambda kind, preset=None: started.append(preset)
+    try:
+        w.run_all('medium')
+        tier_jobs = [(m, j['output_dir'], len(j['detectors'])) for m, j in started + list(w._pending)]
+        started.clear()
+        w._pending = []
+        w.run_auto()
+        auto_job = started[0]
+    finally:
+        w.start = orig_start
+        w._pending, w._auto = [], None
+    outw = os.path.join(tmp, 'out_runwin')
+    check('run window: the tiers all run in the output folder (no subfolders), each adding detectors down the ranked '
+          'list; one shared cache, its own top X / Y, refined points, agreement cells; auto too, in the output folder',
+          (jf['output_dir'] == outw, jf['temp_dir'] == os.path.join(outw, '_cache'), jf['cross_top_n'],
+           jf['final_points'], jf['cross_cell_px'], [(m, o == outw) for m, o, _ in tier_jobs],
+           (auto_job[0], auto_job[1]['output_dir'] == outw, len(auto_job[1]['detectors']))),
+          (True, True, 3, 24, [32, 96], [('fastest', True), ('fast', True), ('medium', True)],
+           ('auto_top3_agree2', True, 3)))
     saved_mode = w.mode.currentText()
     w.mode.setCurrentText('medium')
     lab_med, tiers_med = w.btn_all.text(), w.tiers_up_to()
-    w.mode.setCurrentText('slow')
-    lab_slow = w.btn_all.text()
+    w.mode.setCurrentText('fast')
+    lab_fast = w.btn_all.text()
     w.mode.setCurrentText(saved_mode)
-    check('run window: the tiers run up to the chosen preset (medium: fastest, fast, medium; no slow); slow: all 4; '
-          'queued as its own item',
-          (tiers_med, lab_med, lab_slow,
-           'Run tiers up to the preset' in [w.queue_what.itemText(i) for i in range(w.queue_what.count())]),
-          (['fastest', 'fast', 'medium'], 'Run 3 tiers: fastest to medium', 'Run all 4 tiers', True))
+    check('run window: no slow tier; the tiers run up to the chosen preset (medium: all three); queued as their own '
+          'items',
+          ([w.mode.itemText(i) for i in range(w.mode.count())], tiers_med, lab_med, lab_fast,
+           [w.queue_what.itemText(i) for i in range(w.queue_what.count())]),
+          (['fastest', 'fast', 'medium'], ['fastest', 'fast', 'medium'], 'Run all 3 tiers',
+           'Run 2 tiers: fastest to fast', ['Run', 'Run auto', 'Run tiers up to the preset', 'Run all 3 tiers']))
     w.subcell.setText('')
     j_off = w.job('fastest', 'fastest')
     w.subcell.setText('512')
@@ -7388,6 +7460,7 @@ def main():
         test_band_banding(tmp)
         test_consistent_points(tmp)
         test_cross_levels(tmp)
+        cross_agree_levels_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

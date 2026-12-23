@@ -91,8 +91,10 @@ def job_summary(out_dir: str, minutes=None) -> str:
                          + (f"  (manual CE90 {ln(man['ce90_m'].iloc[0])})" if len(man) else ''))
     except Exception:
         pass
-    auto = os.path.join(os.path.dirname(os.path.normpath(out_dir)), 'AUTO_PRESET.txt')
-    if os.path.exists(auto):
+    auto = next((a for a in (os.path.join(out_dir, 'AUTO_PRESET.txt'),
+                             os.path.join(os.path.dirname(os.path.normpath(out_dir)), 'AUTO_PRESET.txt'))
+                 if os.path.exists(a)), '')
+    if auto:
         lines.append('Auto: ' + open(auto, encoding='utf-8').read().strip().replace('\n', '; '))
     n_png = len(_glob.glob(os.path.join(out_dir, 'REPORT', '*_vectors.png')))
     if n_png:
@@ -121,6 +123,17 @@ def show_job_done(parent, out_dir: str, minutes=None):
     return box
 
 DEVICES = ('all', 'auto', 'cuda:0', 'cuda:1', 'cpu')
+
+
+def run_mode(mode: str) -> str:
+    """A preset name as the run window offers it: the earlier names, and slow (no longer offered) as medium."""
+    m = P.MODE_ALIASES.get(mode, mode)
+    return 'medium' if m == 'slow' else m
+
+
+def queue_what(what: str) -> str:
+    """A queued run's 'what' as the window offers it ('Run all 4 tiers' of earlier queues: all 3)."""
+    return 'Run all 3 tiers' if what == 'Run all 4 tiers' else what
 
 
 class PathRow(QtWidgets.QWidget):
@@ -194,12 +207,12 @@ class RunWindow(QtWidgets.QMainWindow):
         self.sensor.addItems(['from the file name'] + list(self.presets))
         self.sensor.setToolTip('The preset used. From the file name: G1A_MV_ / G1A_HV_ / G1A_HS_ / G1A_ML_')
         self.mode = QtWidgets.QComboBox()
-        self.mode.addItems(list(P.MODES))
+        self.mode.addItems(list(P.RUN_MODES))
         self.mode.setToolTip('Detectors ranked by truth accuracy per sensor: fastest runs the top 5 (3 agreeing), '
-                             'fast the top 10 (3 agreeing), medium the top 20 (4 agreeing), slow all 30 (4 agreeing, '
-                             'incl. OmniGlue, DKM, RoMa). The same RANSAC and sub-cells: a tier reuses the detectors '
-                             'the tiers below it ran')
-        self.mode.setCurrentText(P.MODE_ALIASES.get(self.settings.value('mode', 'fast') or 'fast', self.settings.value('mode', 'fast') or 'fast'))
+                             'fast the top 10 (3 agreeing), medium the top 20 (4 agreeing). No slow tier. The same '
+                             'RANSAC and sub-cells: in one output folder a tier reuses the detectors the tiers below '
+                             'it ran')
+        self.mode.setCurrentText(run_mode(self.settings.value('mode', 'fast') or 'fast'))
         self.mode.currentIndexChanged.connect(lambda *_: (setattr(self, '_shown_sensor', None), self.refresh()))
         self.bands = QtWidgets.QLineEdit()
         self.bands.setPlaceholderText('e.g. 28 or 28, 50')
@@ -282,18 +295,21 @@ class RunWindow(QtWidgets.QMainWindow):
         hb = QtWidgets.QHBoxLayout()
         self.btn_check = QtWidgets.QPushButton('Check')
         self.btn_run = QtWidgets.QPushButton('Run')
-        self.btn_all = QtWidgets.QPushButton('Run all 4 tiers')
+        self.btn_all = QtWidgets.QPushButton('Run all 3 tiers')
         self.btn_auto = QtWidgets.QPushButton('Run auto (top 3 → 5 → 10 → 20)')
-        self.btn_auto.setToolTip('Top 3 with 2 agreeing; if that fails, top 5 with 3 agreeing; then top 10 with 5; '
-                                 'then top 20 with 5. A step passes when the cross-check is reliable and the final '
-                                 'points fill 80 % of the sub-tiles. One cache: each step only adds detectors. Each '
-                                 'step into <output>/auto_topN_agreeK; the outcome in AUTO_PRESET.txt')
-        self.btn_all.setToolTip('The presets from fastest up to the one chosen under Preset (slow: all four), one '
-                                'after the other into <output>/fastest, /fast, /medium, /slow, sharing one cache (the '
-                                'cache folder, else <output>/_cache): references, pairs and the cloud mask are made '
-                                'once, and a detector one preset ran is reused by the next')
+        self.btn_auto.setToolTip('Down the ranked list: top 3 with 2 agreeing; if that fails, top 5 with 3 agreeing; '
+                                 'then top 10 with 5; then top 20 with 5. A step passes when the cross-check is '
+                                 'reliable and the final points fill 80 % of the sub-tiles. All in the output folder: '
+                                 'each step only adds the next detectors (the ones run are reused) and its results '
+                                 'replace the step before\'s; the steps and the outcome in AUTO_PRESET.txt')
+        self.btn_all.setToolTip('The presets from fastest up to the one chosen under Preset (medium: all three), one '
+                                'after the other in the output folder: each adds the next detectors down the ranked '
+                                'list (the ones run before are reused) and its results replace the tier before\'s; '
+                                'the tiers run in TIERS.txt. One cache (the cache folder, else <output>/_cache): '
+                                'references, pairs and the cloud mask are made once')
         self.btn_truth = QtWidgets.QPushButton('Compare with truth')
-        self.btn_truth.setToolTip('Score the finished run(s) in the output folder (also its auto steps / tiers) '
+        self.btn_truth.setToolTip('Score the finished run(s) in the output folder (also auto steps / tiers in its '
+                                  'subfolders, as earlier versions made them) '
                                   'against the truth file, without running them again: TRUTH_RANKING, the final '
                                   'points\' truth error, REPORT with the manual points; TRUTH_CHECK.png in the '
                                   'output folder. (Running again with a truth file processes it again: the truth '
@@ -321,7 +337,7 @@ class RunWindow(QtWidgets.QMainWindow):
                                    'added (input, output, band, preset, ...)')
         hq = QtWidgets.QHBoxLayout()
         self.queue_what = QtWidgets.QComboBox()
-        self.queue_what.addItems(['Run', 'Run auto', 'Run tiers up to the preset', 'Run all 4 tiers'])
+        self.queue_what.addItems(['Run', 'Run auto', 'Run tiers up to the preset', 'Run all 3 tiers'])
         self.btn_q_add = QtWidgets.QPushButton('Add to queue')
         self.btn_q_add.setToolTip('Queue a run of the settings as they are now; then change them for the next one')
         self.btn_q_remove = QtWidgets.QPushButton('Remove')
@@ -406,15 +422,15 @@ class RunWindow(QtWidgets.QMainWindow):
         return self.sensor.currentText() if self.sensor.currentIndex() > 0 else P.sensor_of(self.input.text())
 
     def tiers_up_to(self, upto: str = '') -> list:
-        """The presets from fastest up to and including upto (default: the one chosen)."""
-        modes = list(P.MODES)
-        upto = upto or self.mode.currentText()
+        """The presets from fastest up to and including upto (default: the one chosen); no slow tier."""
+        modes = list(P.RUN_MODES)
+        upto = run_mode(upto or self.mode.currentText())
         return modes[:modes.index(upto) + 1] if upto in modes else modes
 
     def refresh(self, *_):
         if hasattr(self, 'btn_all'):
             t = self.tiers_up_to()
-            self.btn_all.setText('Run all 4 tiers' if len(t) == len(P.MODES) else
+            self.btn_all.setText(f'Run all {len(t)} tiers' if len(t) == len(P.RUN_MODES) else
                                  'Run fastest only' if len(t) == 1 else f'Run {len(t)} tiers: fastest to {t[-1]}')
         s = self.current_sensor()
         if s in self.presets:
@@ -463,12 +479,15 @@ class RunWindow(QtWidgets.QMainWindow):
         return job
 
     def auto_job(self, i: int):
+        """Auto step i: the top N of the ranked list (at most the medium tier's 20), K agreeing, in the
+        output folder itself."""
         n, k = P.AUTO_STEPS[i]
-        return P.auto_step_name(i), self.job('slow', P.auto_step_name(i), (n, k))
+        return P.auto_step_name(i), self.job('medium', '', (n, k))
 
     def run_auto(self):
-        """The auto ladder (P.AUTO_STEPS): top 3 / 2 agreeing, then top 5 / 3, top 10 / 5, top 20 / 5,
-        each only when the one before failed (P.step_passes)."""
+        """The auto ladder down the ranked list (P.AUTO_STEPS): top 3 / 2 agreeing, then top 5 / 3, top 10 / 5,
+        top 20 / 5, each only when the one before failed (P.step_passes); all in the output folder, each step
+        adding the next detectors."""
         if self.proc is not None:
             return
         try:
@@ -483,13 +502,14 @@ class RunWindow(QtWidgets.QMainWindow):
 
     def run_all(self, upto: str = ''):
         """The presets from fastest up to the chosen one (upto: that one, e.g.
-        'slow' for all four), one after the other (their own top X / Y), each
-        into its own subfolder, one cache: the later ones reuse what the
-        earlier ones made."""
+        'medium' for all three), one after the other (their own top X / Y), all
+        in the output folder: each adds the next detectors down the ranked list
+        (the ones run before are reused there) and its results replace the
+        tier before's; one cache."""
         if self.proc is not None:
             return
         try:
-            jobs = [(m, self.job(m, m.replace(' ', '_'))) for m in self.tiers_up_to(upto)]
+            jobs = [(m, self.job(m)) for m in self.tiers_up_to(upto)]
         except ValueError as e:
             self.warn(str(e))
             return
@@ -746,9 +766,14 @@ class RunWindow(QtWidgets.QMainWindow):
                                          f'already run)')
                 self.start('run', nxt)
                 return
-            self.log.appendPlainText('--- the presets: ' + '; '.join(
-                f"{m}: {'done' if c == 0 else f'ended with code {c}'} -> {o}" for m, o, c in self._all_done)
-                + ' (REPORT/REPORT_STATS.csv in each: the points against the manual ones)')
+            tiers = '; '.join(f"{m}: {'done' if c == 0 else f'ended with code {c}'}" for m, o, c in self._all_done)
+            self.log.appendPlainText(f'--- the tiers: {tiers}; the results in {out} are the last one\'s '
+                                     f'(REPORT/REPORT_STATS.csv: the points against the manual ones)')
+            try:
+                with open(os.path.join(out, 'TIERS.txt'), 'w', encoding='utf-8') as f:
+                    f.write(f'{tiers}\nthe results here: {mode}\n')
+            except OSError:
+                pass
             self._pending, self._all_done = [], []
         if code == 0 and out and kind == 'run':
             self._done_box = show_job_done(self, out)
@@ -786,7 +811,7 @@ class RunWindow(QtWidgets.QMainWindow):
                          ('cache', self.cache), ('truth_folder', self.truth_folder)):
             row.edit.setText(f.get(key, ''))
         self.sensor.setCurrentText(f.get('sensor', self.sensor.currentText()))
-        self.mode.setCurrentText(f.get('mode', self.mode.currentText()))
+        self.mode.setCurrentText(run_mode(f.get('mode', self.mode.currentText())))
         self.bands.setText(f.get('bands', ''))
         self.crispest.setChecked(bool(f.get('crispest')))
         self.max_err.setValue(float(f.get('max_err', self.max_err.value())))
@@ -821,8 +846,8 @@ class RunWindow(QtWidgets.QMainWindow):
         try:
             if what == 'Run auto':
                 self.auto_job(0)
-            elif what in ('Run all 4 tiers', 'Run tiers up to the preset'):
-                self.job('fastest', 'fastest')
+            elif what in ('Run all 3 tiers', 'Run all 4 tiers', 'Run tiers up to the preset'):
+                self.job('fastest')
             else:
                 self.job()
         except ValueError as e:
@@ -859,7 +884,7 @@ class RunWindow(QtWidgets.QMainWindow):
             return
         self._q_edit = self._wq[i]
         self.set_fields(self._q_edit['fields'])
-        self.queue_what.setCurrentText(self._q_edit['what'])
+        self.queue_what.setCurrentText(queue_what(self._q_edit['what']))
         for b in (self.btn_q_save, self.btn_q_cancel):
             b.setVisible(True)
         self.log.appendPlainText(f'--- queue: editing run {i + 1} ({os.path.basename(self._q_edit["fields"].get("input", ""))}); '
@@ -935,8 +960,8 @@ class RunWindow(QtWidgets.QMainWindow):
         self.set_fields(e['fields'])
         self.log.appendPlainText(f"--- queue: {e['what']} of {e['fields'].get('input')} "
                                  f"({len(self._wq)} more queued)")
-        {'Run auto': self.run_auto, 'Run all 4 tiers': lambda: self.run_all(list(P.MODES)[-1]),
-         'Run tiers up to the preset': self.run_all}.get(e['what'], lambda: self.start('run'))()
+        {'Run auto': self.run_auto, 'Run all 3 tiers': lambda: self.run_all(P.RUN_MODES[-1]),
+         'Run tiers up to the preset': self.run_all}.get(queue_what(e['what']), lambda: self.start('run'))()
         if self.proc is None:                 # it did not start (a setting missing): on to the next
             self.log.appendPlainText('--- queue: that run did not start (see above); next')
             self._q_skipped = getattr(self, '_q_skipped', []) + [e['fields'].get('input', '')]

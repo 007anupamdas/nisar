@@ -565,7 +565,8 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
         cfgs: Optional[List[Dict]] = None, quiet: bool = False, keep: int = KEEP_PER_CELL,
         out_dir: Optional[str] = None, ranking_csv: Optional[str] = None,
         max_points: int = MAX_FINAL_POINTS, final_points: Optional[int] = None,
-        cell_px=None, rank_by: str = 'auto', extra_final_points=None) -> Dict[str, Dict]:
+        cell_px=None, rank_by: str = 'auto', extra_final_points=None, agree_levels=None,
+        agree_top: Optional[int] = None) -> Dict[str, Dict]:
     """Cross-check every channel of an output folder; returns per channel
     {'csv', 'summary', 'configs', 'cells', 'points', 'truth_rmse_m'}.
     out_dir: where its files go (default output_dir); ranking_csv: the truth
@@ -575,7 +576,11 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
     compare with another tool fairly; the truth then only scores the result).
     extra_final_points: more sub-tile counts besides final_points, each its
     own RIVAL_FINAL_<channel>_<L>px_n<N>.csv (the reading and the cross-check
-    done once)."""
+    done once). agree_levels (e.g. 3 5 8): besides, at each cell level, the
+    consistent points where at least that many detectors agree, each level
+    its own RIVAL_CONSISTENT_<channel>_<L>px_a<K>.csv, among the top
+    agree_top detectors (default: top_n, at least the largest level; one
+    configuration per detector, picked as the top ones are)."""
     import automatch_rival as R
     import automatch_truth as T
     if top_n < 2:
@@ -708,6 +713,35 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
                                 ['E', 'N', 'dE', 'dN', 'chip']]}, truth, 5000.0)
                             res.update({f'final_truth_rmse_m{k}': s['truth_rmse_m'],
                                         f'final_truth_reached{k}': s['truth_reached']})
+            lv_agree = sorted({int(v) for v in (agree_levels or []) if int(v) >= 2})
+            if lv_agree and any(L > 0 for L in levels):
+                # how many detectors agree, level by level: the points where at least K of a larger pool agree
+                pool_n = max(int(agree_top or 0), top_n, lv_agree[-1])
+                apool, _ = pick_top(mine, pool_n, cell_m, tol, rk)
+                have = {_cfg_key(c): c for c in top}
+                more = {_cfg_key(c) for c in apool} - set(have)
+                if more and not full_given:     # the extra ones with all their points
+                    have.update({_cfg_key(c): c for c in _configs(output_dir, only=more)})
+                apool = [have.get(_cfg_key(c), c) for c in apool]
+                res.update({'agree_pool': len(apool), 'agree_levels': ' '.join(str(k) for k in lv_agree),
+                            'agree_pool_configs': ' | '.join(f"{c['detector']} {c['matcher']} {c['ransac']}"
+                                                             for c in apool)})
+                for L in [v for v in levels if v > 0]:
+                    apts, _ = consistent_points(apool, L * res_m, tol, lv_agree[0])
+                    for k in lv_agree:
+                        key = f'_{L}px_a{k}'
+                        sel = apts[apts['n_agree'] >= k] if len(apts) and k <= len(apool) else apts.iloc[0:0]
+                        res[f'consistent_points{key}'] = int(len(sel))
+                        if not len(sel):
+                            continue
+                        ap = os.path.join(out_dir, f'RIVAL_CONSISTENT_{ch}{key}.csv')
+                        R.write_rival_csv(sel, crs, ap, ap[:-4] + '_detail.csv')
+                        res[f'consistent_csv{key}'] = ap
+                        if truth is not None:
+                            s, _ = T.score_config({'points': sel.assign(chip=[str(i) for i in range(len(sel))])[
+                                ['E', 'N', 'dE', 'dN', 'chip']]}, truth, 5000.0)
+                            res.update({f'consistent_truth_rmse_m{key}': s['truth_rmse_m'],
+                                        f'consistent_truth_reached{key}': s['truth_reached']})
             if truth is not None:
                 s, _ = T.score_config({'points': pts.assign(chip=pts['source_file'])[['E', 'N', 'dE', 'dN', 'chip']]},
                                       truth, 5000.0)
@@ -760,6 +794,20 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
                                  f"{res[f'final_truth_reached{k}']}/{res['truth_total']})"
                                  if res.get(f'final_truth_rmse_m{k}') is not None else '')
                               + f" -> {res[f'final_csv{k}']}")
+            if res.get('agree_pool'):
+                for L in [int(v) for v in cell_px if int(v) > 0]:
+                    for k in [int(v) for v in str(res['agree_levels']).split()]:
+                        key = f'_{L}px_a{k}'
+                        if k > res['agree_pool']:
+                            print(f"[Cross] {ch}: {L} px, {k}+ agreeing: not possible, only {res['agree_pool']} "
+                                  f"detectors compared (raise --agree-top)")
+                            continue
+                        print(f"[Cross] {ch}: {L} px, {k}+ of the top {res['agree_pool']} agreeing: "
+                              f"{res.get(f'consistent_points{key}', 0)} consistent points"
+                              + (f" (truth RMSE {res[f'consistent_truth_rmse_m{key}']:.0f} m at "
+                                 f"{res[f'consistent_truth_reached{key}']}/{res['truth_total']})"
+                                 if res.get(f'consistent_truth_rmse_m{key}') is not None else '')
+                              + (f" -> {res[f'consistent_csv{key}']}" if res.get(f'consistent_csv{key}') else ''))
             for c in top:
                 print(f"         {c['detector']} + {c['matcher']} {c['ransac']} ({c['sweep']})")
     if summary_rows:
@@ -1117,6 +1165,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help='agreeing configurations kept per cell, the least distorted there (default 3)')
     ap.add_argument('--cell-km', type=float, default=None,
                     help="cell size of the agreement check (default the job's cross_cell_km, else 25 km)")
+    ap.add_argument('--agree-levels', type=int, nargs='+', default=None,
+                    help='also, at each cell level, the consistent points where at least this many detectors agree, '
+                         'each level its own RIVAL_CONSISTENT_<band>_<L>px_a<K>.csv (e.g. 3 5 8)')
+    ap.add_argument('--agree-top', type=int, default=None,
+                    help='with --agree-levels: how many detectors are compared (default: --top, at least the largest '
+                         'level; 8 of the top 8 means all of them agree)')
     ap.add_argument('--rank-by', default='auto', choices=['auto', 'agreement'],
                     help="how the top configurations are picked: auto -- by the truth ranking when the folder has "
                          "one (TRUTH_RANKING.csv, e.g. after truthcheck), else by agreement; agreement -- never by "
@@ -1157,7 +1211,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         res = run(a.output_dir, a.top, a.min_agree, a.cell_km, a.tolerance_m, a.truth, keep=a.keep,
                   max_points=_job_max_points(a.output_dir) if a.max_points is None else a.max_points,
-                  final_points=a.final_points, cell_px=a.cell_px, rank_by=a.rank_by, extra_final_points=extra_fp)
+                  final_points=a.final_points, cell_px=a.cell_px, rank_by=a.rank_by, extra_final_points=extra_fp,
+                  agree_levels=a.agree_levels, agree_top=a.agree_top)
         best_finals(a.output_dir, None, a.final_points)
     except ValueError as e:
         print(f'[Cross] {e}')
