@@ -1,0 +1,27 @@
+made: 2026-12-19 07:30:42
+model: OmniCloudMask
+automatch: automatch 2026.11.06, code 8d66b197 (/maintenance/ICIGDev/GPUPOC/exe/g1a_automatch)
+image: /maintenance/ICIGDev/GPUPOC/input/dqe/g1a/269857811/input/G1A_ML_G_07DEC2026_261207062627_26120706_SPLC00GTD_5_1.tif
+check: infrared tests: colder than clear sky by 8 K (thick by twice that, or colder than 240 K), split window x 1, ice (8.5-10.8 um), high cloud (13.25 / 7.35 um), edges; no size limit (every pixel on its own)
+radiance_scale: 0.001
+pixel_m: 1170.0
+thick_pct: 100.0
+thin_pct: 0.0
+shadow_pct: 0.0
+cloud_pct: 100.0
+method: ir
+test_cold_pct: 0.0
+test_very_cold_pct: 100.0
+test_split_pct: 100.0
+test_ice_pct: 100.0
+test_high_pct: 0.71
+test_edges_pct: 0.0
+radiance_unit: mW/m2/sr/cm-1
+radiance_unit_stated: W/cm2/sr/um
+unit_warning: WARNING: read as W/cm2/sr/um the 10.8 um band gives a median of 493903 K, not an Earth temperature; mW/m2/sr/cm-1 gives 231 K and is used. Check radiance_scale and radiance_unit.
+bt108_median_k: 231.5
+clear_sky: from the scene (90th percentile of ~100 km blocks)
+sensor: ML
+band_choice: infrared tests: colder than clear sky by 8 K (thick by twice that, or colder than 240 K), split window x 1, ice (8.5-10.8 um), high cloud (13.25 / 7.35 um), edges; no size limit (every pixel on its own)
+masked_classes: thick cloud
+grown_px: 2

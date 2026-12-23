@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band30_points,cross_band30_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1708,cloud,1,2,HS,1.08,0.76,SWIR tests,V:/ICIGDev/GPUPOC/output\output1708\CLOUDFREE\cloud\CLOUD_MASK.tif,0.0076,True,148498,467.5,2.8,58399367,2.8,band30 dog_sosnet + mnn lmeds180 win512_nfauto,307.3,3/6,band30 imw-rdd-nn-kt0p05 + internal lmeds180 win512_nfauto,315.0,4/6,True
