@@ -86,7 +86,7 @@ OUT_COLUMNS = [
     "strip_id", "prod_code", "product_kind", "source", "result_set", "date_source",
     "centre_lat", "centre_lon", "n_points",
     "mean_dx", "mean_dy", "std_dx", "std_dy", "rmse_dx", "rmse_dy",
-    "mean_radial", "rmse_radial", "max_radial", "ce90", "axis_ratio",
+    "mean_radial", "rmse_radial", "max_radial", "ce90", "ce90_nssda", "axis_ratio",
     "ce90_circular", "error_frame", "gcp_mean_lat", "gcp_mean_lon", "results_csv", "band_meta",
 ]
 
@@ -257,6 +257,12 @@ def pick_errors(rows):
     frame is "ground", "grid" or "mixed" for the file.
     """
     errs, lonlats, kinds = [], [], set()
+    rows = list(rows)
+    # the error columns RIVAL wrote (DX_Err / DY_Err) are what the mission team
+    # computes from, in the frame RIVAL measured them in -- used as they are
+    written = bool(rows) and all(_num(_col(r, ("DX_Err", "DX Err", "Error X"))) is not None
+                                 and _num(_col(r, ("DY_Err", "DY Err", "Error Y"))) is not None
+                                 for r in rows if _col(r, PICK_COLUMNS["ix"]) not in (None, ""))
     for row in rows:
         try:
             ix, iy = float(_col(row, PICK_COLUMNS["ix"])), float(_col(row, PICK_COLUMNS["iy"]))
@@ -268,6 +274,13 @@ def pick_errors(rows):
         lon, lat = _num(_col(row, PICK_COLUMNS["in_lon"])), _num(_col(row, PICK_COLUMNS["in_lat"]))
         rlon, rlat = _num(_col(row, PICK_COLUMNS["ref_lon"])), _num(_col(row, PICK_COLUMNS["ref_lat"]))
         g = None
+        if written:
+            errs.append((_num(_col(row, ("DX_Err", "DX Err", "Error X"))),
+                         _num(_col(row, ("DY_Err", "DY Err", "Error Y")))))
+            kinds.add("as written")
+            if lon is not None and lat is not None:
+                lonlats.append((lon, lat))
+            continue
         if None not in (lon, lat, rlon, rlat):
             g = ground_offset((lon, lat), (rlon, rlat))
         if g is not None:
@@ -322,7 +335,11 @@ def error_summary(errors):
         "std_x": std(xs), "std_y": std(ys), "rmse_x": rmse_x, "rmse_y": rmse_y,
         "mean_r": mean(rad), "rmse_r": math.sqrt(mean([r * r for r in rad])),
         "max_r": max(rad),
-        "ce90": CE90_SIGMA * math.sqrt((rmse_x ** 2 + rmse_y ** 2) / 2.0),
+        # CE90 as the mission team computes it: the 90th percentile of the
+        # radial errors (sorted, index floor(0.9 (n-1))); the circular-normal
+        # formula kept beside it as ce90_nssda
+        "ce90": sorted(rad)[int(math.floor(0.9 * (n - 1)))],
+        "ce90_nssda": CE90_SIGMA * math.sqrt((rmse_x ** 2 + rmse_y ** 2) / 2.0),
         "axis_ratio": ratio, "circular": ratio >= CE90_MIN_AXIS_RATIO,
     }
 
@@ -610,7 +627,8 @@ def summarise_by_date(rows):
             row.update({k: _fmt(st[v]) for k, v in (
                 ("mean_dx", "mean_x"), ("mean_dy", "mean_y"), ("std_dx", "std_x"),
                 ("std_dy", "std_y"), ("rmse_dx", "rmse_x"), ("rmse_dy", "rmse_y"),
-                ("rmse_radial", "rmse_r"), ("max_radial", "max_r"), ("ce90", "ce90"))})
+                ("rmse_radial", "rmse_r"), ("max_radial", "max_r"), ("ce90", "ce90"),
+                ("ce90_nssda", "ce90_nssda"))})
         out.append(row)
     return out
 
@@ -722,6 +740,7 @@ def _consolidate(sources, folders, xml_index, out_csv, log=print,
                 "rmse_dx": _fmt(st["rmse_x"]), "rmse_dy": _fmt(st["rmse_y"]),
                 "mean_radial": _fmt(st["mean_r"]), "rmse_radial": _fmt(st["rmse_r"]),
                 "max_radial": _fmt(st["max_r"]), "ce90": _fmt(st["ce90"]),
+                "ce90_nssda": _fmt(st["ce90_nssda"]),
                 "axis_ratio": _fmt(st["axis_ratio"]), "error_frame": frame,
                 "ce90_circular": "yes" if st["circular"] else "no",
             })

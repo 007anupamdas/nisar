@@ -398,6 +398,15 @@ SHP_FIELDS = [
 # min/max ratio of 0.6, below which the figure is reported with a caveat rather
 # than presented as if the error really were circular.
 CE90_SIGMA = 2.146
+# Which CE90 is reported. "empirical" (the mission team's): the 90th percentile
+# of the radial errors themselves -- sorted, the value at index
+# floor(0.9 x (n - 1)). Right whatever the errors look like, including the
+# usual case here of a large common bias with little scatter, where the
+# circular-normal formula above (2.146 sigma, kept as ce90_nssda) overstates
+# it: 215 points all ~14.8 km off read 15.6 km empirically, 22.5 km by formula.
+# "nssda": the formula.
+CE90_METHOD = "empirical"
+
 
 # What the error columns measure.
 #   "ground" -- true east / north metres on the WGS84 ellipsoid, from the
@@ -410,7 +419,13 @@ CE90_SIGMA = 2.146
 #   "grid"   -- In - Ref on the working CRS, as before.
 # The provisional reference mark always uses grid offsets: it moves a view on
 # that grid. A row whose ends cannot be put in lon/lat falls back to grid.
-ERROR_FRAME = "ground"
+ERROR_FRAME = "auto"
+#   "auto"   -- the mission team's convention where it exists: an input with
+#               its own projected CRS (LCC, UTM) is measured on that map grid,
+#               easting / northing as the product defines them; a geographic
+#               (lat/lon) input has no product grid -- RIVAL's UTM zone would be
+#               arbitrary and distort its edges -- so it is measured on the
+#               ground.
 # Print each finished row's picks, step by step, to the QGIS Python console:
 # working-CRS, lon/lat, each raster's own CRS and pixel, grid and ground error.
 TRACE_PICKS = True
@@ -1294,6 +1309,14 @@ def quiver_row(index, ix, iy, rx, ry, in_lonlat=None, ref_lonlat=None, err=None)
     return row
 
 
+def ce90_empirical(radial):
+    """90th percentile of radial errors, as the mission team computes it."""
+    r = sorted(float(v) for v in radial)
+    if not r:
+        return 0.0
+    return r[int(math.floor(0.9 * (len(r) - 1)))]
+
+
 def accuracy_stats(err_x, err_y):
     """Per-axis RMSE and CE90 for a set of picked errors, in map metres.
 
@@ -1309,14 +1332,17 @@ def accuracy_stats(err_x, err_y):
     n = len(err_x)
     if n == 0 or n != len(err_y):
         return {"n": 0, "rmse_x": 0.0, "rmse_y": 0.0, "ce90": 0.0,
-                "circular": True}
+                "ce90_empirical": 0.0, "ce90_nssda": 0.0, "circular": True}
     rmse_x = math.sqrt(sum(e * e for e in err_x) / n)
     rmse_y = math.sqrt(sum(e * e for e in err_y) / n)
     sigma = math.sqrt((rmse_x ** 2 + rmse_y ** 2) / 2.0)
     hi = max(rmse_x, rmse_y)
     ratio = min(rmse_x, rmse_y) / hi if hi else 1.0
+    nssda = CE90_SIGMA * sigma
+    emp = ce90_empirical(math.hypot(a, b) for a, b in zip(err_x, err_y))
     return {"n": n, "rmse_x": rmse_x, "rmse_y": rmse_y,
-            "ce90": CE90_SIGMA * sigma,
+            "ce90": emp if CE90_METHOD == "empirical" else nssda,
+            "ce90_empirical": emp, "ce90_nssda": nssda,
             "circular": ratio >= CE90_MIN_AXIS_RATIO}
 
 
@@ -1334,6 +1360,7 @@ def error_summary(errors):
     n = len(xs)
     acc = accuracy_stats(xs, ys)
     out = {"n": n, "ce90": acc["ce90"], "circular": acc["circular"],
+           "ce90_empirical": acc["ce90_empirical"], "ce90_nssda": acc["ce90_nssda"],
            "rmse_x": acc["rmse_x"], "rmse_y": acc["rmse_y"]}
     if n == 0:
         return out
@@ -1383,9 +1410,14 @@ def stats_rows(summary):
         ("rmse_radial", f(summary["rmse_r"]), "m", ""),
         ("max_radial", f(summary["max_r"]), "m", ""),
         ("ce90", f(summary["ce90"]), "m",
+         "90th percentile of the radial errors (as the mission team)"
+         if CE90_METHOD == "empirical" else
          f"{CE90_SIGMA} x sqrt((rmse_dx^2 + rmse_dy^2) / 2)"),
+        ("ce90_nssda", f(summary["ce90_nssda"]), "m",
+         f"formula: {CE90_SIGMA} x sqrt((rmse_dx^2 + rmse_dy^2) / 2); assumes "
+         f"zero-mean circular errors"),
         ("axis_ratio", f(summary["axis_ratio"]), "",
-         f"min/max rmse; CE90 circular model needs >= {CE90_MIN_AXIS_RATIO}"
+         f"min/max rmse; the CE90 formula needs >= {CE90_MIN_AXIS_RATIO}"
          + ("" if summary["circular"] else " -- NOT met, axes uneven")),
     ]
     return rows
@@ -1743,7 +1775,8 @@ def vectors_footer(st):
         return f"{_fmt_err(st.get(ky), unit)} N / {_fmt_err(st.get(kx), unit)} E"
     return (f"Mean {ne('mean_y', 'mean_x')}   |   Std {ne('std_y', 'std_x')}"
             f"   |   CE90 {_fmt_err(st.get('ce90'), unit)}"
-            + ("" if st.get("circular", True) else " (axes unequal)"))
+            + ("" if st.get("circular", True) or CE90_METHOD == "empirical"
+               else " (axes unequal)"))
 
 
 def plot_look_vectors(rows, png, title="", st=None, extent=None, background=None,
@@ -2842,6 +2875,7 @@ class QCDashboard(QMainWindow):
         self.lbl_input_path    = None
         self.input_path        = None
         self.input_naming      = "folder"   # "file" when loaded by Load Input TIF
+        self.input_projected   = False      # input has its own map grid (ERROR_FRAME auto)
         self.input_source      = None
         # Panning moves the reference centre at once and swaps the tile under it
         # once the view settles; see _sync_reference_tile.
@@ -5209,6 +5243,13 @@ class QCDashboard(QMainWindow):
         self.canvas_right.refresh()
 
     # ── ERROR & STATS ─────────────────────────────────────────────────────────
+    def error_frame(self):
+        """'ground' or 'grid' for this input (ERROR_FRAME, 'auto' resolved:
+        grid for a projected input, ground for a geographic one)."""
+        if ERROR_FRAME in ("ground", "grid"):
+            return ERROR_FRAME
+        return "grid" if getattr(self, "input_projected", False) is True else "ground"
+
     def pick_error(self, ix, iy, rx, ry):
         """(dx, dy) In - Ref for one pair of picks, in the ERROR_FRAME.
 
@@ -5217,7 +5258,7 @@ class QCDashboard(QMainWindow):
         are in. Falls back to the grid difference when either end cannot be
         put in lon/lat.
         """
-        if ERROR_FRAME == "ground":
+        if self.error_frame() == "ground":
             a, b = self._to_lonlat(ix, iy), self._to_lonlat(rx, ry)
             if a and b:
                 g = ground_offset(a, b)
@@ -5324,7 +5365,8 @@ class QCDashboard(QMainWindow):
         self.lbl_rmse_y.setText(f"RMSE Y:  {stats['rmse_y']:.3f} m")
         # A CE90 on plainly elliptical errors is still worth showing -- it is
         # the right order of magnitude -- but not worth showing unqualified.
-        caveat = "" if stats["circular"] else "  (axes uneven)"
+        caveat = ("" if stats["circular"] or CE90_METHOD == "empirical"
+                  else "  (axes uneven)")
         self.lbl_ce90.setText(f"CE90:    {stats['ce90']:.3f} m{caveat}")
         self.refresh_gcp_overlay()
 
@@ -5867,10 +5909,11 @@ class QCDashboard(QMainWindow):
                 w.writerow(["Statistic", "Value", "Unit", "Note"])
                 for row in stats_rows(summary):
                     w.writerow(row)
-                w.writerow(["error_frame", ERROR_FRAME, "",
+                fr = self.error_frame()
+                w.writerow(["error_frame", fr, "",
                             "ground: dx east, dy north, metres on WGS84"
-                            if ERROR_FRAME == "ground" else
-                            "grid: metres on the working CRS"])
+                            if fr == "ground" else
+                            "grid: easting / northing metres on the input's own CRS"])
                 w.writerow(["working_crs", crs, "", "the grid the picks are stored in"])
                 w.writerow(["band", band_tag(self.evaluated_bands()), "",
                             "scene band(s) on screen when exported"])
@@ -6357,6 +6400,10 @@ class QCDashboard(QMainWindow):
         """
         self.show_input_path(path)
         self.log_input_crs(layer)
+        try:
+            self.input_projected = not layer.crs().isGeographic()
+        except Exception:
+            self.input_projected = False
         self.input_path = path
         self.input_source = source or path    # the scene a COG was made from
         self.input_naming = naming

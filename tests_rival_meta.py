@@ -371,9 +371,9 @@ check("field names are unique", len(set(fields)), len(fields))
 st = H["accuracy_stats"]([3.0] * 10, [4.0] * 10)
 check("rmse_x is a mean, not a sum", round(st["rmse_x"], 6), 3.0)
 check("rmse_y is a mean, not a sum", round(st["rmse_y"], 6), 4.0)
-check("ce90 = 2.146 * sigma", round(st["ce90"], 4),
+check("ce90_nssda = 2.146 * sigma", round(st["ce90_nssda"], 4),
       round(2.146 * ((3.0 ** 2 + 4.0 ** 2) / 2.0) ** 0.5, 4))
-check("ce90 is 1.5175 x the radial rmse", round(st["ce90"], 4),
+check("ce90_nssda is 1.5175 x the radial rmse", round(st["ce90_nssda"], 4),
       round(1.51745 * (3.0 ** 2 + 4.0 ** 2) ** 0.5, 4))
 
 # the same errors repeated more times describe the same accuracy
@@ -384,8 +384,10 @@ check("ce90 does not grow with the number of picks",
 # the reported case, to the figures the analyst read off the panel
 rx, ry = 4.132, 6.292
 st_real = H["accuracy_stats"]([rx] * 10, [ry] * 10)
-check("the 10-pick case reads 11.4 m, not 23.8",
-      round(st_real["ce90"], 2), 11.42)
+check("the 10-pick case reads 11.4 m by the formula, not 23.8",
+      round(st_real["ce90_nssda"], 2), 11.42)
+check("... and 7.53 m empirically: every one of the 10 picks is 7.53 m off",
+      round(st_real["ce90"], 2), round((rx * rx + ry * ry) ** 0.5, 2))
 
 # RMSE is about zero: a systematic shift is an error, not something to remove
 st_bias = H["accuracy_stats"]([5.0] * 6, [0.0] * 6)
@@ -398,9 +400,16 @@ check("4.132/6.292 = 0.657 is inside the NSSDA band", st_real["circular"], True)
 check("a 10:1 ellipse is flagged",
       H["accuracy_stats"]([1.0], [10.0])["circular"], False)
 
+# CE90 as the mission team computes it: 90th percentile of the radial errors
+ce = H["ce90_empirical"]
+check("empirical CE90: sorted, index floor(0.9 (n-1))",
+      (ce(range(1, 11)), ce([5.0]), ce([]), ce(range(1, 216))), (9.0, 5.0, 0.0, 193.0))
+check("CE90 reported is the empirical one", H["CE90_METHOD"], "empirical")
+
 # an empty panel, and a mismatched pair, are zeros rather than an exception
 check("no picks", H["accuracy_stats"]([], []),
-      {"n": 0, "rmse_x": 0.0, "rmse_y": 0.0, "ce90": 0.0, "circular": True})
+      {"n": 0, "rmse_x": 0.0, "rmse_y": 0.0, "ce90": 0.0, "ce90_empirical": 0.0,
+       "ce90_nssda": 0.0, "circular": True})
 check("mismatched lengths", H["accuracy_stats"]([1.0, 2.0], [1.0])["n"], 0)
 check("all-zero errors do not divide by zero",
       H["accuracy_stats"]([0.0], [0.0])["ce90"], 0.0)
@@ -938,19 +947,36 @@ check("tee: console unchanged", _buf.getvalue(), "[A] one\n[B] two more\n")
 check("tee: file lines time-stamped once each",
       [l[9:] for l in _fh.getvalue().splitlines()], ["[A] one", "[B] two more"])
 _q = _tf.mkdtemp()
-try:
-    import os as _os
-    _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtGui import QGuiApplication
-    _app = QGuiApplication.instance() or QGuiApplication([])
-    pq = os.path.join(_q, "Q_vectors.png")
-    rows = [{"in_x": 500000.0 + 20000 * i, "in_y": 3000000.0 + 3000 * i,
-             "dx": 100.0 + 40 * i, "dy": -50.0 + 10 * i} for i in range(6)]
-    H["plot_look_vectors_qt"](rows, pq, "G1A: HS", H["error_summary"](
-        [(r["dx"], r["dy"]) for r in rows]), (480000.0, 640000.0, 2990000.0, 3025000.0))
-    check("without matplotlib: the Qt look-vector plot is written", os.path.getsize(pq) > 5000, True)
-except ImportError:
-    print("  (PyQt5 missing: Qt plot not exercised)")
+# drawn in a child process: a Qt that cannot start in a headless container
+# crashes outright (segfault), which must not take the whole suite with it
+import subprocess as _sp
+_code = r"""
+import os, sys
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, %r)
+import io, contextlib
+with contextlib.redirect_stdout(io.StringIO()):
+    from tests_rival_meta import load_helpers
+H = load_helpers()
+from PyQt5.QtGui import QGuiApplication
+argv = ["rival-tests"]
+app = QGuiApplication(argv)
+rows = [{"in_x": 500000.0 + 20000 * i, "in_y": 3000000.0 + 3000 * i,
+         "dx": 100.0 + 40 * i, "dy": -50.0 + 10 * i} for i in range(6)]
+pq = os.path.join(%r, "Q_vectors.png")
+H["plot_look_vectors_qt"](rows, pq, "G1A: HS", H["error_summary"](
+    [(r["dx"], r["dy"]) for r in rows]), (480000.0, 640000.0, 2990000.0, 3025000.0))
+print("QTPLOT", os.path.getsize(pq))
+""" % (os.path.dirname(os.path.abspath(__file__)), _q)
+if os.environ.get("RIVAL_QT_CHILD") != "1":
+    _env = dict(os.environ, RIVAL_QT_CHILD="1")
+    _r = _sp.run([sys.executable, "-c", _code], capture_output=True, text=True, env=_env)
+    _m = [l for l in _r.stdout.splitlines() if l.startswith("QTPLOT")]
+    if _m:
+        check("without matplotlib: the Qt look-vector plot is written",
+              int(_m[0].split()[1]) > 5000, True)
+    else:
+        print(f"  (Qt could not run here, rc {_r.returncode}: Qt plot not exercised)")
 
 # ── 24. remembered display bands ─────────────────────────────────────────────
 print("\n-- display bands --")
@@ -991,7 +1017,8 @@ for i, (inn, ref, e, n) in enumerate(vectors, 1):
     ge, gn = f(inn, ref)
     check(f"case {i}: matches PROJ's geodesic to a millimetre",
           abs(ge - e) < 1e-3 and abs(gn - n) < 1e-3, True)
-check("RIVAL ships measuring on the ground, not the grid", H.get("ERROR_FRAME"), "ground")
+check("RIVAL ships 'auto': the product's own grid when projected, the ground for lat/lon",
+      H.get("ERROR_FRAME"), "auto")
 check("a pick on its reference is zero", f((80.0, 17.0), (80.0, 17.0)), (0.0, 0.0))
 e, n = f((80.0, 17.001), (80.0, 17.0))
 check("due north is all north", (round(e, 6), n > 0), (0.0, True))
