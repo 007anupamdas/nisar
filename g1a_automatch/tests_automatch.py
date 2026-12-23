@@ -1128,6 +1128,21 @@ def test_report(tmp):
     check('report: the manual points\' statistics as a row, each file\'s difference to them near 0 here',
           (rows[-1]['file'].startswith('MANUAL'), rows[-1]['n'], abs(rows[0]['mean_dx_vs_manual_m']) < 20,
            abs(rows[0]['ce90_vs_manual_m']) < 60), (True, 3, True, True))
+    import contextlib
+    import io
+    other = os.path.join(out, 'test_rival.csv')
+    R.write_rival_csv(pts.head(20), 'EPSG:32643', other)
+    with open(os.path.join(out, 'REPORT', 'REPORT_STATS.csv'), encoding='utf-8') as f:
+        before = f.read()
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = RP.main([other, '--truth', tcsv])
+    so = pd.read_csv(os.path.join(out, 'REPORT', 'REPORT_STATS_test_rival.csv'))
+    with open(os.path.join(out, 'REPORT', 'REPORT_STATS.csv'), encoding='utf-8') as f:
+        after = f.read()
+    check('report: one CSV (another tool\'s) with --truth: its plot and a stats file of its own with the manual '
+          'points\' row; the job\'s REPORT_STATS.csv untouched',
+          (code, list(so['file']), os.path.exists(os.path.join(out, 'REPORT', 'test_rival_vectors.png')),
+           after == before), (0, ['test_rival.csv', 'MANUAL (manual_pts.csv)'], True, True))
 
 
 def test_pack(tmp):

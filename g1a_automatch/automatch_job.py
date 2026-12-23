@@ -2578,8 +2578,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     tg.add_argument('rest', nargs=argparse.REMAINDER)
     rp = sub.add_parser('report', help='shapefile, look-vector plot and RIVAL statistics of a finished job\'s '
                                        'final points (REPORT/)')
-    rp.add_argument('job_dir')
+    rp.add_argument('job_dir', help='a job folder, or one RIVAL CSV (e.g. another tool\'s points)')
     rp.add_argument('--all', action='store_true', help='every RIVAL_*.csv, not only the FINAL ones')
+    rp.add_argument('--truth', default='', help='the manual points to draw and compare with (default: the job\'s; '
+                                                'for a CSV, the job of its folder)')
     fin = sub.add_parser('finish', help='a finished or crashed job folder (also a server one, through the share '
                                         'mapping): rerun the detectors it skipped, reuse the rest, and redo the '
                                         'truth comparison, the cross-check and the RIVAL files')
@@ -2641,7 +2643,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == 'report':
         import automatch_report as RP
         a = ap.parse_args(argv)
-        return 0 if RP.report(a.job_dir, a.all) else 1
+        return 0 if RP.report(a.job_dir, a.all, truth_csv=a.truth) else 1
     if argv and argv[0] == 'finish':
         a = ap.parse_args(argv)
         job = finish_spec(a.job_dir, (a.share_local, a.share_server), a.device, a.rerun)

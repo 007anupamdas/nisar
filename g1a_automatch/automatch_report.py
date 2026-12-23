@@ -575,8 +575,10 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
     truth_csv) as a row of their own and each file's difference to them
     (<stat>_vs_manual: file minus manual; the goal is near 0)."""
     import pandas as pd
-    if os.path.isfile(job_dir):
+    stats_name = 'REPORT_STATS.csv'
+    if os.path.isfile(job_dir):              # one CSV (another tool's too): its own stats file beside the job's
         files, out = [job_dir], os.path.join(os.path.dirname(job_dir), 'REPORT')
+        stats_name = f'REPORT_STATS_{os.path.splitext(os.path.basename(job_dir))[0]}.csv'
     else:
         allr = [p for p in sorted(glob.glob(os.path.join(job_dir, 'RIVAL_*.csv'))) if not p.endswith('_detail.csv')]
         if all_files:
@@ -585,10 +587,11 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
             keep = ('RIVAL_FINAL_', 'RIVAL_BEST_', 'RIVAL_DENSE_', 'RIVAL_CONSISTENT_')   # DENSE, CONSISTENT
             files = [p for p in allr if os.path.basename(p).startswith(keep)]
         out = os.path.join(job_dir, 'REPORT')
-    if not truth_csv and os.path.isdir(job_dir):
+    if not truth_csv:                      # the job's manual points (a CSV given alone: its folder's job)
         try:
             import automatch_cross as X
-            truth_csv = X.job_truth_csv(job_dir) or X.job_truth_csv(os.path.dirname(os.path.normpath(job_dir)))
+            jdir = job_dir if os.path.isdir(job_dir) else os.path.dirname(os.path.abspath(job_dir))
+            truth_csv = X.job_truth_csv(jdir) or X.job_truth_csv(os.path.dirname(os.path.normpath(jdir)))
         except Exception:
             truth_csv = ''
     manual = None
@@ -643,7 +646,7 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
             rows.append({'file': f'MANUAL ({os.path.basename(tc)})', **man})
     if rows:
         os.makedirs(out, exist_ok=True)
-        pd.DataFrame(rows).to_csv(os.path.join(out, 'REPORT_STATS.csv'), index=False)
+        pd.DataFrame(rows).to_csv(os.path.join(out, stats_name), index=False)
         if not quiet:
             for r in rows:
                 if 'n' in r and not str(r['file']).startswith('MANUAL'):
@@ -654,7 +657,7 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
                 print(f"[Report] manual points ({os.path.basename(tc)}): {man['n']}, mean dE {man.get('mean_dx_m')} m "
                       f"dN {man.get('mean_dy_m')} m, RMSE E {man['rmse_x_m']} N {man['rmse_y_m']} m, CE90 "
                       f"{man['ce90_m']} m (each file's difference to these: *_vs_manual_m)")
-            print(f'[Report] {len(rows)} row(s): shapefiles, look-vector plots and REPORT_STATS.csv in {out}')
+            print(f'[Report] {len(rows)} row(s): shapefiles, look-vector plots and {stats_name} in {out}')
     elif not quiet:
         print(f'[Report] no RIVAL CSV in {job_dir}')
     return rows
@@ -662,10 +665,12 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description='Shapefile, look-vector plot and RIVAL statistics of the final points')
-    ap.add_argument('job_dir', help='a job output folder, or one RIVAL CSV')
+    ap.add_argument('job_dir', help='a job output folder, or one RIVAL CSV (e.g. another tool\'s points)')
     ap.add_argument('--all', action='store_true', help='every RIVAL_*.csv of the folder, not only the FINAL ones')
+    ap.add_argument('--truth', default='', help='the manual points to draw and compare with (default: the job\'s; '
+                                                'for a CSV, the job of its folder)')
     a = ap.parse_args(argv)
-    return 0 if report(a.job_dir, a.all) else 1
+    return 0 if report(a.job_dir, a.all, truth_csv=a.truth) else 1
 
 
 if __name__ == '__main__':
