@@ -8,11 +8,16 @@ The file is byte-for-byte the layout of RIVAL's own 'Export CSV':
 
 In_* is the image being assessed (G1A / NISAR), Ref_* the reference, both in
 the working CRS (the input's projected CRS, or the UTM zone of its centre when
-it is in lon/lat -- the same rule RIVAL applies). DX/DY = In - Ref in metres.
-RIVAL's 'Load CSV' reads In_X/In_Y/Ref_X/Ref_Y by name and recomputes the
-errors, RMSE and CE90 itself; the lon/lat columns make the file meaningful
-without knowing the grid. Rows are written with RIVAL's csv_record and the
-summary uses RIVAL's accuracy_stats (both ported verbatim in automatch_refs).
+it is in lon/lat -- the same rule RIVAL applies). DX/DY = Ref - In in metres,
+as RIVAL writes them now (the mission team's sign: how far and which way the
+reference lies from where the input put the feature), in RIVAL's error frame:
+on the input's own grid when it is projected, on the ground (true east /
+north on WGS84, automatch_refs.ground_offset) when it is in lon/lat
+(automatch_truth.error_frame_of). RIVAL's 'Load CSV' reads In_X/In_Y/Ref_X/
+Ref_Y by name and recomputes the errors, RMSE and CE90 itself; its
+consolidator takes DX/DY as written. Rows are written with RIVAL's csv_record
+and the summary uses RIVAL's accuracy_stats (CE90: the 90th percentile of the
+radial errors), both ported verbatim in automatch_refs.
 
 A second '<name>_detail.csv' carries the same eleven columns followed by
 provenance (detector, matcher, RANSAC setting, pair, chip) for analysis.
@@ -188,36 +193,73 @@ def thin_per_chip(df: pd.DataFrame, max_per_chip: int, seed: int = 0) -> pd.Data
     return pd.concat(keep, ignore_index=True)
 
 
-def _lonlat_fn(working_crs: str):
+def ground_errors(in_lon, in_lat, ref_lon, ref_lat):
+    """Ref - In as (east, north) metres on the ground for arrays: RIVAL's error
+    in its 'ground' frame (automatch_refs.ground_offset, turned to Ref - In),
+    the geodesic on WGS84 with its azimuth at the reference. pyproj's geodesic
+    agrees with RIVAL's Vincenty to well under a millimetre."""
+    from pyproj import Geod
+    az, _, dist = Geod(ellps='WGS84').inv(np.asarray(ref_lon, float), np.asarray(ref_lat, float),
+                                           np.asarray(in_lon, float), np.asarray(in_lat, float))
+    a = np.radians(az)
+    return -np.asarray(dist) * np.sin(a), -np.asarray(dist) * np.cos(a)
+
+
+def errors_ref_minus_in(ix, iy, rx, ry, in_ll=None, ref_ll=None, frame: str = 'grid'):
+    """(dx, dy) arrays, Ref - In, in RIVAL's frame: 'ground' from the lon/lat
+    (in_ll / ref_ll: (lon array, lat array)), where every point has them;
+    otherwise 'grid', Ref - In on the working CRS."""
+    ix, iy, rx, ry = (np.asarray(v, float) for v in (ix, iy, rx, ry))
+    if frame == 'ground' and in_ll is not None and ref_ll is not None:
+        lo, la = (np.asarray(v, float) for v in in_ll)
+        rlo, rla = (np.asarray(v, float) for v in ref_ll)
+        if len(lo) and np.isfinite(lo).all() and np.isfinite(la).all() and np.isfinite(rlo).all() \
+                and np.isfinite(rla).all():
+            return ground_errors(lo, la, rlo, rla)
+    return rx - ix, ry - iy
+
+
+def _lonlat_arrays(working_crs: str, x, y):
+    """(lon, lat) arrays of working-CRS x / y, or None when they cannot be had."""
     try:
         from pyproj import CRS, Transformer
         crs = CRS.from_user_input(working_crs)
         if crs.is_geographic:
-            return lambda x, y: (x, y)
+            return np.asarray(x, float), np.asarray(y, float)
         tr = Transformer.from_crs(crs, CRS.from_epsg(4326), always_xy=True)
-        return lambda x, y: tr.transform(x, y)
+        lo, la = tr.transform(np.asarray(x, float), np.asarray(y, float))
+        return np.asarray(lo, float), np.asarray(la, float)
     except Exception as e:
         print(f'[RIVAL] lon/lat columns left blank: {e}')
-        return lambda x, y: None
+        return None
 
 
 def write_rival_csv(points: pd.DataFrame, working_crs: str, path: str,
-                    detail_path: Optional[str] = None) -> Dict:
-    """Write RIVAL's CSV (and optionally the detail CSV). Returns the stats."""
+                    detail_path: Optional[str] = None, frame: Optional[str] = None) -> Dict:
+    """Write RIVAL's CSV (and optionally the detail CSV). Returns the stats.
+    frame: 'grid' / 'ground' for DX/DY (default: the job's, from the folder
+    the file goes to, automatch_truth.error_frame_of)."""
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    to_ll = _lonlat_fn(working_crs)
-    dx, dy = [], []
+    if frame is None:
+        try:
+            import automatch_truth as _T
+            frame = _T.error_frame_of(path)
+        except Exception:
+            frame = 'grid'
     rows, detail_rows = [], []
-    cols = {c: points[c].to_numpy() for c in ('x1-map', 'y1-map', 'x2-map', 'y2-map')}
+    cols = {c: points[c].to_numpy(float) for c in ('x1-map', 'y1-map', 'x2-map', 'y2-map')}
+    ill = _lonlat_arrays(working_crs, cols['x1-map'], cols['y1-map']) if len(points) else None
+    rll = _lonlat_arrays(working_crs, cols['x2-map'], cols['y2-map']) if len(points) else None
+    ex, ey = errors_ref_minus_in(cols['x1-map'], cols['y1-map'], cols['x2-map'], cols['y2-map'], ill, rll, frame)
+    dx, dy = [float(v) for v in ex], [float(v) for v in ey]
     for i in range(len(points)):
         ix, iy = float(cols['x1-map'][i]), float(cols['y1-map'][i])
         rx, ry = float(cols['x2-map'][i]), float(cols['y2-map'][i])
         cells = [f'{ix:.3f}', f'{iy:.3f}', f'{rx:.3f}', f'{ry:.3f}',
-                 f'{ix - rx:.3f}', f'{iy - ry:.3f}']
-        rec = refs.csv_record(i + 1, cells, to_ll(ix, iy), to_ll(rx, ry))
+                 f'{dx[i]:.3f}', f'{dy[i]:.3f}']
+        rec = refs.csv_record(i + 1, cells, (float(ill[0][i]), float(ill[1][i])) if ill is not None else None,
+                              (float(rll[0][i]), float(rll[1][i])) if rll is not None else None)
         rows.append(rec)
-        dx.append(ix - rx)
-        dy.append(iy - ry)
         if detail_path:
             src = points.iloc[i]
             detail_rows.append(rec + [src.get(c, '') for c in DETAIL_EXTRA])
@@ -235,14 +277,18 @@ def write_rival_csv(points: pd.DataFrame, working_crs: str, path: str,
 
 
 def summarize(dx: List[float], dy: List[float]) -> Dict:
+    """RIVAL's statistics of errors (Ref - In): RMSE about zero, CE90 the 90th
+    percentile of the radial errors (ce90_nssda the circular-normal formula),
+    mean, median, sample std."""
     st = refs.accuracy_stats(list(dx), list(dy))
     out = {'n': st['n'], 'rmse_x': st['rmse_x'], 'rmse_y': st['rmse_y'],
-           'ce90': st['ce90'], 'ce90_circular': st['circular']}
+           'ce90': st['ce90'], 'ce90_nssda': st.get('ce90_nssda'), 'ce90_circular': st['circular']}
     if dx:
         a, b = np.asarray(dx), np.asarray(dy)
+        dof = 1 if len(a) > 1 else 0
         out.update({'mean_dx': float(a.mean()), 'mean_dy': float(b.mean()),
                     'median_dx': float(np.median(a)), 'median_dy': float(np.median(b)),
-                    'std_dx': float(a.std()), 'std_dy': float(b.std())})
+                    'std_dx': float(a.std(ddof=dof)), 'std_dy': float(b.std(ddof=dof))})
     return out
 
 
@@ -317,8 +363,8 @@ def export_run(record: Dict, working_crs: str, out_dir: str, scene_name: str,
     if pts.empty:
         return None
     n_all = len(pts)
-    stats_all = summarize((pts['x1-map'] - pts['x2-map']).tolist(),
-                          (pts['y1-map'] - pts['y2-map']).tolist())
+    stats_all = summarize((pts['x2-map'] - pts['x1-map']).tolist(),      # Ref - In, on the working grid
+                          (pts['y2-map'] - pts['y1-map']).tolist())
     distortion = distortion_summary(pts['x1-map'], pts['y1-map'], pts['x2-map'], pts['y2-map'])
     pts = thin_per_chip(pts, max_per_chip, seed)
 

@@ -297,8 +297,17 @@ class RunWindow(QtWidgets.QMainWindow):
         self.btn_run = QtWidgets.QPushButton('Run')
         self.btn_all = QtWidgets.QPushButton('Run all 3 tiers')
         self.btn_auto = QtWidgets.QPushButton('Run auto (top 3 → 5 → 10 → 20)')
+        self.auto_max = QtWidgets.QSpinBox()
+        self.auto_max.setRange(2, P.AUTO_MAX)
+        self.auto_max.setPrefix('up to ')
+        self.auto_max.setSuffix(' detectors')
+        self.auto_max.setValue(int(self.settings.value('auto_max', P.AUTO_MAX) or P.AUTO_MAX))
+        self.auto_max.setToolTip('Run auto climbs the ranked list only this far (8: top 3, top 5, then top 8); '
+                                 'queued with each run')
+        self.auto_max.valueChanged.connect(self._auto_label)
         self.btn_auto.setToolTip('Down the ranked list: top 3 with 2 agreeing; if that fails, top 5 with 3 agreeing; '
-                                 'then top 10 with 5; then top 20 with 5. A step passes when the cross-check is '
+                                 'then top 10 with 5; then top 20 with 5 -- as far as the limit beside it (8: top 3, '
+                                 '5, then 8). A step passes when the cross-check is '
                                  'reliable and the final points fill 80 % of the sub-tiles. All in the output folder: '
                                  'each step only adds the next detectors (the ones run are reused) and its results '
                                  'replace the step before\'s; the steps and the outcome in AUTO_PRESET.txt')
@@ -325,7 +334,8 @@ class RunWindow(QtWidgets.QMainWindow):
         self.btn_presets.setToolTip('Write automatch_presets.json (the presets, to edit) or show where it is; '
                                     'it is read when this window opens')
         self.btn_stop.setEnabled(False)
-        for b in (self.btn_check, self.btn_run, self.btn_all, self.btn_auto, self.btn_truth, self.redo_final,
+        for b in (self.btn_check, self.btn_run, self.btn_all, self.btn_auto, self.auto_max, self.btn_truth,
+                  self.redo_final,
                   self.btn_stop, self.btn_open, self.btn_presets):
             hb.addWidget(b)
         hb.addStretch(1)
@@ -415,6 +425,7 @@ class RunWindow(QtWidgets.QMainWindow):
         except (TypeError, ValueError):
             pass
         self.resize(980, 720)
+        self._auto_label()
         self.refresh()
 
     # ── the preset in use ────────────────────────────────────────────────────
@@ -478,16 +489,23 @@ class RunWindow(QtWidgets.QMainWindow):
             self.log.appendPlainText('--- ' + note[note.index('[window') + 1:].rstrip(']'))
         return job
 
+    def auto_steps(self) -> list:
+        """The auto ladder up to the limit set beside Run auto (P.auto_steps)."""
+        return P.auto_steps(self.auto_max.value())
+
+    def _auto_label(self, *_):
+        self.btn_auto.setText('Run auto (top ' + ' → '.join(str(n) for n, _ in self.auto_steps()) + ')')
+
     def auto_job(self, i: int):
-        """Auto step i: the top N of the ranked list (at most the medium tier's 20), K agreeing, in the
-        output folder itself."""
-        n, k = P.AUTO_STEPS[i]
-        return P.auto_step_name(i), self.job('medium', '', (n, k))
+        """Auto step i: the top N of the ranked list (at most the limit set, at most the medium tier's
+        20), K agreeing, in the output folder itself."""
+        n, k = self.auto_steps()[i]
+        return P.auto_name(n, k), self.job('medium', '', (n, k))
 
     def run_auto(self):
-        """The auto ladder down the ranked list (P.AUTO_STEPS): top 3 / 2 agreeing, then top 5 / 3, top 10 / 5,
-        top 20 / 5, each only when the one before failed (P.step_passes); all in the output folder, each step
-        adding the next detectors."""
+        """The auto ladder down the ranked list (P.auto_steps: top 3 / 2 agreeing, then top 5 / 3, top 10 / 5,
+        top 20 / 5, as far as the limit set), each only when the one before failed (P.step_passes); all in
+        the output folder, each step adding the next detectors."""
         if self.proc is not None:
             return
         try:
@@ -540,6 +558,7 @@ class RunWindow(QtWidgets.QMainWindow):
             self.settings.setValue(key, row.text())
         self.settings.setValue('device', self.device.currentText())
         self.settings.setValue('mode', self.mode.currentText())
+        self.settings.setValue('auto_max', self.auto_max.value())
         self.settings.setValue('cloud', 'true' if self.cloud.isChecked() else 'false')
         self.settings.setValue('cloud_conf', self.cloud_conf.value())
         self.settings.setValue('max_err', self.max_err.value())
@@ -741,7 +760,7 @@ class RunWindow(QtWidgets.QMainWindow):
             ok, why = P.step_passes(out) if code == 0 else (False, f'the run failed (exit {code})')
             self._auto_log.append(f'{mode}: {"passed" if ok else "failed"}: {why}')
             self.log.appendPlainText(f'--- auto: {mode}: {"passed" if ok else "failed"}: {why}')
-            last = ok or i + 1 >= len(P.AUTO_STEPS) or code != 0
+            last = ok or i + 1 >= len(self.auto_steps()) or code != 0
             if last:
                 self._auto = None
                 chosen = mode if ok else f'none passed; the last step ({mode}) is the result'
@@ -802,7 +821,7 @@ class RunWindow(QtWidgets.QMainWindow):
                 'bands': self.bands.text(), 'crispest': self.crispest.isChecked(), 'max_err': self.max_err.value(),
                 'device': self.device.currentText(), 'top_n': self.top_n.value(), 'agree': self.agree.value(),
                 'final_points': self.final_points.value(), 'cell_px': self.cell_px.text(),
-                'subcell_px': self.subcell.text(),
+                'subcell_px': self.subcell.text(), 'auto_max': self.auto_max.value(),
                 'cloud': self.cloud.isChecked(), 'cloud_conf': self.cloud_conf.value()}
 
     def set_fields(self, f: dict):
@@ -821,6 +840,7 @@ class RunWindow(QtWidgets.QMainWindow):
         self.final_points.setValue(int(f.get('final_points', self.final_points.value())))
         self.cell_px.setText(f.get('cell_px', self.cell_px.text()))
         self.subcell.setText(str(f.get('subcell_px', self.subcell.text())))
+        self.auto_max.setValue(int(f.get('auto_max', P.AUTO_MAX) or P.AUTO_MAX))
         self.cloud.setChecked(bool(f.get('cloud', True)))
         self.cloud_conf.setValue(float(f.get('cloud_conf', 0.7)))
 
@@ -828,7 +848,8 @@ class RunWindow(QtWidgets.QMainWindow):
         self.queue_list.clear()
         for e in self._wq:
             f = e['fields']
-            self.queue_list.addItem(f"{e['what']}: {os.path.basename(f.get('input', ''))}  band {f.get('bands') or '-'}"
+            what = e['what'] + (f" (up to {f.get('auto_max', P.AUTO_MAX)})" if e['what'] == 'Run auto' else '')
+            self.queue_list.addItem(f"{what}: {os.path.basename(f.get('input', ''))}  band {f.get('bands') or '-'}"
                                     f"  {f.get('mode', '')}  -> {f.get('output', '')}")
         self.settings.setValue('run_queue', json.dumps(self._wq))
 

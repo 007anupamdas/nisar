@@ -924,6 +924,72 @@ def crs_from_log(output_dir: str) -> Optional[str]:
     return None
 
 
+_FRAME_CACHE: Dict[str, str] = {}
+
+
+def error_frame_of(path: str) -> str:
+    """The frame RIVAL measures a job's errors in (its ERROR_FRAME 'auto'):
+    'ground' when the input image is in lon/lat -- true east / north metres on
+    WGS84 (automatch_refs.ground_offset): it has no grid of its own, and the
+    UTM zone the job works in would distort the scene's far edges -- and
+    'grid' when it has its own projected CRS (then the working CRS). path: the
+    job folder, or a file or folder in it (FILTERED/, REPORT/, a RIVAL CSV).
+    From RUN_MANIFEST.csv (error_frame, written by jobs since this), else the
+    input image itself (as this machine reaches it), else 'grid'."""
+    d = os.path.abspath(path if os.path.isdir(path) else (os.path.dirname(path) or '.'))
+    for _ in range(3):                       # the job folder: this one or up to two above it
+        if os.path.exists(os.path.join(d, 'job_used.json')) or glob.glob(os.path.join(d, 'RUN_MANIFEST*.csv')):
+            break
+        d = os.path.dirname(d)
+    else:
+        return 'grid'
+    if d in _FRAME_CACHE:
+        return _FRAME_CACHE[d]
+    frame = ''
+    for man in [os.path.join(d, 'RUN_MANIFEST.csv')] + sorted(glob.glob(os.path.join(d, 'RUN_MANIFEST_gpu*.csv'))):
+        try:
+            m = pd.read_csv(man)
+        except Exception:
+            continue
+        if 'error_frame' in m.columns and m['error_frame'].notna().any():
+            frame = str(m['error_frame'].dropna().iloc[0])
+            break
+    if frame not in ('ground', 'grid'):
+        frame = _input_frame(d)
+    _FRAME_CACHE[d] = frame
+    return frame
+
+
+def _input_frame(job_dir: str) -> str:
+    """'ground' / 'grid' from the job's input image (its CRS geographic or
+    projected); 'grid' when it cannot be opened here."""
+    try:
+        with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
+            j = json.load(f)
+    except (OSError, ValueError):
+        return 'grid'
+    inp = j.get('input_path') or ''
+    if str(inp).lower().endswith(('.h5', '.hdf5')):
+        return 'grid'                         # NISAR: its own projected grid
+    try:
+        import automatch_cross as X
+        cands = [inp, X.local_path(inp, job_dir, j.get('output_dir') or ''), X._by_share(inp)]
+    except Exception:
+        cands = [inp]
+    for loc in cands:
+        if not loc or not os.path.exists(loc):
+            continue
+        try:
+            import rasterio
+            import automatch_presets as P
+            with rasterio.open(P.input_raster(loc)[0] if os.path.isdir(loc) else loc) as src:
+                if src.crs is not None:
+                    return 'grid' if src.crs.is_projected else 'ground'
+        except Exception:
+            continue
+    return 'grid'
+
+
 def working_crs_of(output_dir: str) -> Optional[str]:
     """The working CRS of a job folder, from what the job left: its manifest
     (also a GPU worker's, when the job ended before the merged one), its log,

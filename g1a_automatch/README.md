@@ -301,7 +301,10 @@ top 5 with 3; then top 10 with 5; then top 20 with 5. All in the output folder:
 each step adds the next detectors down the list (the ones run before are
 reused there) and its results replace the step before's. A step passes when
 the cross-check is reliable and the final points fill 80 % of the sub-tiles at
-the finest level. `AUTO_PRESET.txt` lists each step and the one chosen.
+the finest level. `AUTO_PRESET.txt` lists each step and the one chosen. The
+box beside the button limits the climb (*up to 8 detectors*: top 3, top 5,
+then top 8 with the 5 agreeing of the step it cuts short; at most 20); a
+queued *Run auto* keeps its own limit.
 
 | Tier | MV | HS | HV |
 |---|---|---|---|
@@ -495,9 +498,23 @@ in one pass, so the pairs no longer read through every band.
 Every job ends with `REPORT/`: for each final RIVAL file
 (`RIVAL_FINAL_<band>.csv`, `RIVAL_BEST_FINAL_*.csv`) a point shapefile (WGS 84,
 the errors as attributes), a look-vector plot (`<name>_vectors.png`: an
-arrow per point from input to reference position, coloured by length) and
+arrow per point from input to reference position, coloured by length),
+`<name>_stats.csv` in RIVAL's own layout (Statistic, Value, Unit, Note) and
 `REPORT_STATS.csv` with RIVAL's statistics (n, mean / median / std of the
-errors, RMSE about zero, CE90, largest error). For a finished job: Tools →
+errors, RMSE about zero, CE90, largest error). The errors follow RIVAL's
+current code (the mission team's conventions): **Ref - In** (how far and
+which way the reference lies from the input: DX_Err / DY_Err in the CSVs, the
+shapefile and the means); an input in **lon/lat** (G1A _ort / _sys) measured
+**on the ground** (true east / north on WGS84, RIVAL's ground_offset), a
+projected one on its own grid (`error_frame` in RUN_MANIFEST.csv and the
+stats file); **CE90 the 90th percentile of the radial errors** (sorted, index
+floor(0.9 (n - 1))), the circular-normal formula (2.146 sigma) beside it as
+`ce90_nssda`: under a large common bias it overstates CE90 (215 points ~14.8
+km off: 15.6 km against 22.5 km). A CSV's DX_Err / DY_Err are taken as
+written, as RIVAL's consolidator takes them, and turned round when they point
+In - Ref (older files, the mission team's own); a row with an end at 0, 0 is
+not a measurement. RIVAL CSVs written before this hold In - Ref on the grid:
+run the cross-check or Filter points again to rewrite them. For a finished job: Tools →
 **Report…**, or `python automatch_job.py report <job folder> [--all]`
 (`--all`: every RIVAL file of the folder). `cross` and `finish` make it too.
 

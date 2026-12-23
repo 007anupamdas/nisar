@@ -1676,6 +1676,7 @@ class InputScene:
             self.name = self.info['scene_name']
             self.channels = list(self.info['pols'])
             self.working_crs = f'EPSG:{self.info["epsg"]}'
+            self.input_geographic = False        # its own projected grid: errors measured on it
             self.cache_subdir = f'{self.info["band"]}{self.info["frequency"]}'
             self.raster_path = self.info['h5_path']
             self.native_res = None
@@ -1687,6 +1688,9 @@ class InputScene:
                     raise ValueError(f'{self.path} carries no CRS; cannot georeference it')
                 n = src.count
                 descs = list(src.descriptions or [])
+                # lon/lat input: RIVAL measures its errors on the ground (true east / north), a
+                # projected one on its own grid -- automatch_rival writes them the same way
+                self.input_geographic = not src.crs.is_projected
                 if src.crs.is_projected:
                     self.working_crs = _crs_string(src.crs)
                 else:

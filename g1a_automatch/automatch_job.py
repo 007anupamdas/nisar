@@ -2408,6 +2408,7 @@ def run_job(job: Dict) -> Dict:
                    'error': rec.get('error') if isinstance(rec.get('error'), str) else '',
                    'coarse_offsets': rec.get('coarse_offsets'), 'consensus_score': _best_score(rec),
                    'minutes': round((time.time() - t0) / 60.0, 2), 'working_crs': scene.working_crs,
+                   'error_frame': 'ground' if getattr(scene, 'input_geographic', False) else 'grid',
                    'resolution_m': res,
                    'detector_seconds': rec.get('seconds'), 'gpu_peak_gb': rec.get('gpu_peak_gb'),
                    'gpu_window_px': rec.get('gpu_window_px'),

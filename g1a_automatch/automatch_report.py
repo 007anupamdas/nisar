@@ -8,10 +8,21 @@ RIVAL CSV named)
     <job>/REPORT/<name>_vectors.png                look vectors: an arrow per
                                                    point from input to reference
                                                    position, coloured by length
+    <job>/REPORT/<name>_stats.csv                  RIVAL's statistics file of it
+                                                   (Statistic, Value, Unit, Note)
     <job>/REPORT/REPORT_STATS.csv                  RIVAL's statistics per file:
                                                    n, mean / median / std of the
                                                    errors, RMSE (about zero),
                                                    CE90, largest error
+
+The errors are RIVAL's as it computes them now (the mission team's
+conventions): Ref - In; on the ground (true east / north on WGS84) for an
+input in lon/lat, on its own grid for a projected one; CE90 the 90th
+percentile of the radial errors (the circular-normal formula as ce90_nssda).
+A CSV's DX_Err / DY_Err are taken as written, as RIVAL's consolidator takes
+them (turned to Ref - In when written the other way round, as older files and
+the mission team's own are); a CSV without them is measured from its
+coordinates.
 
     python automatch_job.py report <job folder | RIVAL csv> [--all]
         --all: every RIVAL_*.csv of the folder, not only the FINAL ones
@@ -41,10 +52,28 @@ FIELDS = [('ROW', 'N', 9, 0), ('IN_X', 'N', 18, 3), ('IN_Y', 'N', 18, 3), ('REF_
           ('REF_LON', 'N', 14, 7), ('REF_LAT', 'N', 14, 7)]
 
 
-def read_points(csv_path: str) -> List[Dict]:
-    """RIVAL's CSV rows as dicts of floats (In_X .. Ref_Lat)."""
+def _written_errors(ix, iy, rx, ry, wx, wy):
+    """The DX_Err / DY_Err columns as written, as Ref - In: turned round when
+    they point the other way (In - Ref: older files, the mission team's own),
+    as RIVAL's consolidator does. None when a row lacks them."""
+    import numpy as np
+    wx, wy = np.asarray(wx, float), np.asarray(wy, float)
+    if not len(wx) or not (np.isfinite(wx).all() and np.isfinite(wy).all()):
+        return None
+    agree = float(np.sum(wx * (np.asarray(rx, float) - np.asarray(ix, float))
+                         + wy * (np.asarray(ry, float) - np.asarray(iy, float))))
+    return (wx, wy) if agree >= 0 else (-wx, -wy)
+
+
+def read_points(csv_path: str, frame: str = 'grid', info: Optional[Dict] = None) -> List[Dict]:
+    """RIVAL's CSV rows as dicts of floats (In_X .. Ref_Lat) with DX_Err /
+    DY_Err as RIVAL computes them now: Ref - In, as written in the file (turned
+    round when written In - Ref), else from the coordinates in frame ('ground':
+    from the lon/lat, 'grid': on the file's X / Y). info, when given, gets
+    'frame': 'as written' or the frame used."""
     import csv
-    out = []
+    import automatch_rival as R
+    out, wx, wy = [], [], []
     with open(csv_path, encoding='utf-8-sig', newline='') as f:
         for r in csv.DictReader(f):
             try:
@@ -53,24 +82,39 @@ def read_points(csv_path: str) -> List[Dict]:
             except (KeyError, ValueError):
                 continue
             rec['Row'] = int(float(r.get('Row') or len(out) + 1))
-            rec['DX_Err'] = rec['In_X'] - rec['Ref_X']
-            rec['DY_Err'] = rec['In_Y'] - rec['Ref_Y']
             out.append(rec)
+            for col, acc in (('DX_Err', wx), ('DY_Err', wy)):
+                try:
+                    acc.append(float(r.get(col)))
+                except (TypeError, ValueError):
+                    acc.append(float('nan'))
+    if not out:
+        return out
+    get = {k: [p[k] for p in out] for k in ('In_X', 'In_Y', 'Ref_X', 'Ref_Y', 'In_Lon', 'In_Lat', 'Ref_Lon', 'Ref_Lat')}
+    w = _written_errors(get['In_X'], get['In_Y'], get['Ref_X'], get['Ref_Y'], wx, wy)
+    if info is not None:
+        info['frame'] = 'as written' if w is not None else frame
+    dx, dy = w if w is not None else R.errors_ref_minus_in(
+        get['In_X'], get['In_Y'], get['Ref_X'], get['Ref_Y'], (get['In_Lon'], get['In_Lat']),
+        (get['Ref_Lon'], get['Ref_Lat']), frame)
+    for p, a, b in zip(out, dx, dy):
+        p['DX_Err'], p['DY_Err'] = float(a), float(b)
     return out
 
 
 def stats(points: List[Dict]) -> Dict:
     """RIVAL's statistics of a point set (automatch_refs.accuracy_stats: RMSE
-    about zero, CE90 from the mean of the two axes) plus mean, median, std
-    (the sample standard deviation, as RIVAL's error_summary) and the largest
-    error."""
+    about zero, CE90 the 90th percentile of the radial errors and ce90_nssda
+    the circular-normal formula) plus mean, median, std (the sample standard
+    deviation, as RIVAL's error_summary) and the largest error. The errors:
+    DX_Err / DY_Err, Ref - In."""
     import numpy as np
     import automatch_refs as refs
     dx = [p['DX_Err'] for p in points]
     dy = [p['DY_Err'] for p in points]
     st = refs.accuracy_stats(dx, dy)
     out = {'n': st['n'], 'rmse_x_m': st['rmse_x'], 'rmse_y_m': st['rmse_y'], 'ce90_m': st['ce90'],
-           'ce90_circular': st['circular']}
+           'ce90_nssda_m': st.get('ce90_nssda'), 'ce90_circular': st['circular']}
     if dx:
         a, b = np.asarray(dx), np.asarray(dy)
         d = np.hypot(a, b)
@@ -392,9 +436,10 @@ def vectors_footer(st: Optional[Dict], unit: str = 'km') -> str:
     """'Mean ...   |   Std ...   |   CE90 c km' (DPQED_rival.vectors_footer); in metres when unit is 'm'."""
     if not (st and st.get('n')):
         return ''
+    import automatch_refs as refs
     return (f"n {st['n']}   |   Mean {_ne(st, 'mean_dy_m', 'mean_dx_m', unit)}   |   "
             f"Std {_ne(st, 'std_dy_m', 'std_dx_m', unit)}   |   CE90 {_len(st.get('ce90_m'), unit)}"
-            + ('' if st.get('ce90_circular', True) else ' (axes unequal)'))
+            + ('' if st.get('ce90_circular', True) or refs.CE90_METHOD == 'empirical' else ' (axes unequal)'))
 
 
 def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dict] = None,
@@ -461,7 +506,8 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
     if len(x):
         from matplotlib.colors import LinearSegmentedColormap
         bright = LinearSegmentedColormap.from_list('rival_bright', [tuple(c / 255.0 for c in v) for v in BRIGHT])
-        q = ax.quiver(x, y, -dx / 1000.0, -dy / 1000.0, d / uf, angles='xy', scale_units='xy', scale=scale,
+        # dx, dy are Ref - In: the arrow runs from the input to the reference
+        q = ax.quiver(x, y, dx / 1000.0, dy / 1000.0, d / uf, angles='xy', scale_units='xy', scale=scale,
                       units='inches', width=0.035, cmap=bright, zorder=3)
         q.set_clip_on(False)                 # an arrow at the scene's edge may run past the frame
         ax.scatter(x, y, s=14, c='white', edgecolors='0.35', linewidths=0.6, zorder=4)
@@ -539,17 +585,39 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
     return png
 
 
-def manual_stats(truth_csv: str) -> Dict:
-    """RIVAL's statistics of the manual points (the ground-truth file):
-    their DX_Err / DY_Err (In - Ref, m), else In - Ref of their coordinates."""
+def manual_stats(truth_csv: str, frame: str = 'grid') -> Dict:
+    """RIVAL's statistics of the manual points (the ground-truth file), its
+    errors as RIVAL computes them now: Ref - In; its DX_Err / DY_Err as written
+    (turned round when they point In - Ref, as older RIVAL files), else from
+    its coordinates (frame 'ground': from the lon/lat). Rows with an end
+    unmarked (blank, or 0, 0) are left out."""
+    import numpy as np
     import pandas as pd
+    import automatch_rival as R
     t = pd.read_csv(truth_csv, encoding='utf-8-sig')
     cols = {c.lower().replace(' ', '_'): c for c in t.columns}
-    if 'dx_err' in cols and 'dy_err' in cols:
-        dx, dy = t[cols['dx_err']].astype(float), t[cols['dy_err']].astype(float)
+
+    def col(name):
+        return pd.to_numeric(t[cols[name]], errors='coerce').to_numpy(float) if name in cols else None
+    ix, iy, rx, ry = col('in_x'), col('in_y'), col('ref_x'), col('ref_y')
+    wx, wy = col('dx_err'), col('dy_err')
+    have_xy = all(v is not None for v in (ix, iy, rx, ry))
+    ok = np.ones(len(t), bool)
+    if have_xy:
+        ok &= np.isfinite(ix) & np.isfinite(iy) & np.isfinite(rx) & np.isfinite(ry)
+        ok &= ~((ix == 0) & (iy == 0)) & ~((rx == 0) & (ry == 0))
+    if wx is not None and wy is not None:
+        ok &= np.isfinite(wx) & np.isfinite(wy)
+        if have_xy:
+            dx, dy = _written_errors(ix[ok], iy[ok], rx[ok], ry[ok], wx[ok], wy[ok]) or (wx[ok], wy[ok])
+        else:
+            dx, dy = wx[ok], wy[ok]
     else:
-        dx = t[cols['in_x']].astype(float) - t[cols['ref_x']].astype(float)
-        dy = t[cols['in_y']].astype(float) - t[cols['ref_y']].astype(float)
+        ll = [col(k) for k in ('in_lon', 'in_lat', 'ref_lon', 'ref_lat')]
+        lonlat = all(v is not None for v in ll)
+        dx, dy = R.errors_ref_minus_in(ix[ok], iy[ok], rx[ok], ry[ok],
+                                       (ll[0][ok], ll[1][ok]) if lonlat else None,
+                                       (ll[2][ok], ll[3][ok]) if lonlat else None, frame)
     pts = [{'DX_Err': float(a), 'DY_Err': float(b)} for a, b in zip(dx, dy)]
     return stats(pts)
 
@@ -557,15 +625,45 @@ def manual_stats(truth_csv: str) -> Dict:
 COMPARE = ('mean_dx_m', 'mean_dy_m', 'rmse_x_m', 'rmse_y_m', 'rmse_m', 'ce90_m')
 
 
+def write_rival_stats(points: List[Dict], path: str, frame: str, working_crs: str = '', source: str = '') -> str:
+    """<name>_stats.csv as RIVAL writes it beside an export: Statistic, Value,
+    Unit, Note (automatch_refs.stats_rows: n, mean / std / RMSE per axis, min /
+    max, radial mean / RMSE / max, CE90 and the formula's ce90_nssda, axis
+    ratio), then the error frame, the working CRS, the band and the source."""
+    import csv as _csv
+    import automatch_refs as refs
+    summ = refs.error_summary([(p['DX_Err'], p['DY_Err']) for p in points])
+    band = re.search(r'_(band\d+)(?:_|\.|$)', os.path.basename(source or path))
+    with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+        w = _csv.writer(f)
+        w.writerow(['Statistic', 'Value', 'Unit', 'Note'])
+        for row in refs.stats_rows(summ):
+            w.writerow(row)
+        w.writerow(['error_frame', frame, '',
+                    'ground: dx east, dy north, metres on WGS84' if frame == 'ground' else
+                    "grid: easting / northing metres on the input's own CRS" if frame == 'grid' else
+                    'the file\'s DX_Err / DY_Err as written, as Ref - In'])
+        w.writerow(['working_crs', working_crs, '', 'the grid the picks are stored in'])
+        w.writerow(['band', band.group(1) if band else '', '', 'from the file name'])
+        w.writerow(['source', os.path.basename(source), '', ''])
+    return path
+
+
 def report_file(csv_path: str, out_dir: str, ctx: Optional[Dict] = None) -> Dict:
-    """Shapefile, look-vector plot and statistics of one RIVAL CSV."""
+    """Shapefile, look-vector plot and statistics (RIVAL's <name>_stats.csv)
+    of one RIVAL CSV, its errors in the job's frame (ctx['error_frame'])."""
     os.makedirs(out_dir, exist_ok=True)
+    ctx = ctx or {}
     name = os.path.splitext(os.path.basename(csv_path))[0]
-    pts = read_points(csv_path)
+    info: Dict = {}
+    pts = read_points(csv_path, ctx.get('error_frame') or 'grid', info)
     st = stats(pts)
     shp = write_shapefile(pts, os.path.join(out_dir, name))
     png = plot_vectors(pts, os.path.join(out_dir, name + '_vectors.png'), name, st, ctx)
-    return {'file': os.path.basename(csv_path), **st, 'shapefile': shp, 'vectors_png': png}
+    sp = write_rival_stats(pts, os.path.join(out_dir, name + '_stats.csv'), info.get('frame') or 'grid',
+                           ctx.get('crs') or '', csv_path) if pts else ''
+    return {'file': os.path.basename(csv_path), **st, 'error_frame': info.get('frame'), 'shapefile': shp,
+            'vectors_png': png, 'stats_csv': sp}
 
 
 def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv: str = '') -> List[Dict]:
@@ -594,19 +692,25 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
             truth_csv = X.job_truth_csv(jdir) or X.job_truth_csv(os.path.dirname(os.path.normpath(jdir)))
         except Exception:
             truth_csv = ''
+    jd = job_dir if os.path.isdir(job_dir) else os.path.dirname(job_dir)
+    try:                                     # the errors in RIVAL's frame for this job's input
+        import automatch_truth as _Tf
+        frame = _Tf.error_frame_of(jd)
+    except Exception:
+        frame = 'grid'
     manual = None
     if truth_csv and os.path.exists(truth_csv):
         try:
-            manual = manual_stats(truth_csv)
+            manual = manual_stats(truth_csv, frame)
         except Exception as e:
             print(f'[Report] manual points {os.path.basename(truth_csv)} unreadable: {type(e).__name__}: {e}')
-    jd = job_dir if os.path.isdir(job_dir) else os.path.dirname(job_dir)
     import automatch_truth as _T
     _T.restore_names(jd)                     # files renamed _<job> to be copied: the usual names back
     if not os.path.exists(os.path.join(jd, 'job_used.json')):          # FILTERED/ or CLOUDFREE/ of a job
         jd = os.path.dirname(os.path.normpath(jd))
     ctx = plot_context(jd, truth_csv) if files else {}
     ctx['manual'] = manual
+    ctx['error_frame'] = frame
     per_truth: Dict[str, tuple] = {truth_csv: (ctx, manual)}
 
     def band_ctx(p):
@@ -622,7 +726,7 @@ def report(job_dir: str, all_files: bool = False, quiet: bool = False, truth_csv
             try:
                 if ctx.get('crs'):
                     c['truth'] = T.truth_in_crs(T.load_truth(tc), ctx['crs'])[['E', 'N', 'dE', 'dN']].copy()
-                c['manual'] = manual_stats(tc)
+                c['manual'] = manual_stats(tc, frame)
             except Exception as e:
                 print(f'[Report] manual points {os.path.basename(tc)} unreadable: {type(e).__name__}: {e}')
             per_truth[tc] = (c, c.get('manual'))

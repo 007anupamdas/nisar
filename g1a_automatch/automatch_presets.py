@@ -80,6 +80,24 @@ def auto_step_name(i: int) -> str:
     return f'auto_top{n}_agree{k}'
 
 
+AUTO_MAX = 20                       # auto's largest step, the run window's limit (its medium tier: no slow)
+
+
+def auto_steps(max_detectors: int = AUTO_MAX) -> List[Tuple[int, int]]:
+    """The auto ladder up to max_detectors: the steps of AUTO_STEPS below it,
+    then the top max_detectors with the agreement of the step it cuts short
+    (8: top 3 / 2, 5 / 3, then 8 / 5); never more than AUTO_MAX."""
+    m = max(2, min(int(max_detectors or AUTO_MAX), AUTO_MAX))
+    out = [(n, k) for n, k in AUTO_STEPS if n < m]
+    nxt = next(((n, k) for n, k in AUTO_STEPS if n >= m), AUTO_STEPS[-1])
+    return out + [(m, min(nxt[1], m))]
+
+
+def auto_name(n: int, k: int) -> str:
+    """An auto step's name: auto_top<N>_agree<K>."""
+    return f'auto_top{int(n)}_agree{int(k)}'
+
+
 def step_passes(out_dir: str, tile_share: float = AUTO_TILE_SHARE) -> Tuple[bool, str]:
     """(passed, why) of a finished auto step from its CROSS_SUMMARY.csv."""
     import pandas as pd

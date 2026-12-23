@@ -101,6 +101,12 @@ REF_FILL_VALUES = (0, 3)
 # min/max ratio of 0.6, below which the figure is reported with a caveat rather
 # than presented as if the error really were circular.
 CE90_SIGMA = 2.146
+# Which CE90 is reported (RIVAL's CE90_METHOD). "empirical" (the mission team's): the
+# 90th percentile of the radial errors themselves -- sorted, the value at index
+# floor(0.9 x (n - 1)). Right whatever the errors look like, including the usual case
+# here of a large common bias with little scatter, where the circular-normal formula
+# above (2.146 sigma, kept as ce90_nssda) overstates it. "nssda": the formula.
+CE90_METHOD = "empirical"
 
 CE90_MIN_AXIS_RATIO = 0.6
 
@@ -558,6 +564,67 @@ def is_meta_file(name):
         return "text"
     return None
 
+# Ported verbatim from DPQED_rival.py (l-band-accuracy-cog branch, the mission team's
+# conventions): CE90 the 90th percentile of the radial errors, errors Ref - In, a lat/lon
+# input measured on the ground (ground_offset). tests_automatch checks them line for line.
+_WGS84_A = 6378137.0
+_WGS84_F = 1 / 298.257223563
+
+
+def ground_offset(in_lonlat, ref_lonlat):
+    """(east, north) metres from the reference to the input pick, on WGS84.
+
+    Vincenty's inverse formula: the geodesic distance s and its azimuth a at
+    the reference, so east = s sin a, north = s cos a -- the error as a
+    surveyor on the ground at the reference would measure it, in no map grid.
+    Agrees with PROJ's geodesic (pyproj.Geod) to well under a millimetre at
+    these distances. None if the iteration does not converge (only for
+    near-antipodal points, never two picks of one feature).
+    """
+    lon1, lat1 = map(math.radians, ref_lonlat)
+    lon2, lat2 = map(math.radians, in_lonlat)
+    a, f = _WGS84_A, _WGS84_F
+    b = a * (1 - f)
+    L = lon2 - lon1
+    U1 = math.atan((1 - f) * math.tan(lat1))
+    U2 = math.atan((1 - f) * math.tan(lat2))
+    sU1, cU1, sU2, cU2 = math.sin(U1), math.cos(U1), math.sin(U2), math.cos(U2)
+    lam = L
+    for _ in range(200):
+        sl, cl = math.sin(lam), math.cos(lam)
+        ss = math.hypot(cU2 * sl, cU1 * sU2 - sU1 * cU2 * cl)
+        if ss == 0:
+            return (0.0, 0.0)
+        cs = sU1 * sU2 + cU1 * cU2 * cl
+        sigma = math.atan2(ss, cs)
+        sa = cU1 * cU2 * sl / ss
+        c2a = 1 - sa * sa
+        c2sm = cs - 2 * sU1 * sU2 / c2a if c2a else 0.0
+        C = f / 16 * c2a * (4 + f * (4 - 3 * c2a))
+        prev = lam
+        lam = L + (1 - C) * f * sa * (sigma + C * ss * (c2sm + C * cs * (-1 + 2 * c2sm * c2sm)))
+        if abs(lam - prev) < 1e-12:
+            break
+    else:
+        return None
+    u2 = c2a * (a * a - b * b) / (b * b)
+    A = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)))
+    B = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)))
+    ds = B * ss * (c2sm + B / 4 * (cs * (-1 + 2 * c2sm * c2sm)
+                                   - B / 6 * c2sm * (-3 + 4 * ss * ss) * (-3 + 4 * c2sm * c2sm)))
+    dist = b * A * (sigma - ds)
+    az = math.atan2(cU2 * math.sin(lam), cU1 * sU2 - sU1 * cU2 * math.cos(lam))
+    return (dist * math.sin(az), dist * math.cos(az))
+
+
+def ce90_empirical(radial):
+    """90th percentile of radial errors, as the mission team computes it."""
+    r = sorted(float(v) for v in radial)
+    if not r:
+        return 0.0
+    return r[int(math.floor(0.9 * (len(r) - 1)))]
+
+
 def accuracy_stats(err_x, err_y):
     """Per-axis RMSE and CE90 for a set of picked errors, in map metres.
 
@@ -573,15 +640,95 @@ def accuracy_stats(err_x, err_y):
     n = len(err_x)
     if n == 0 or n != len(err_y):
         return {"n": 0, "rmse_x": 0.0, "rmse_y": 0.0, "ce90": 0.0,
-                "circular": True}
+                "ce90_empirical": 0.0, "ce90_nssda": 0.0, "circular": True}
     rmse_x = math.sqrt(sum(e * e for e in err_x) / n)
     rmse_y = math.sqrt(sum(e * e for e in err_y) / n)
     sigma = math.sqrt((rmse_x ** 2 + rmse_y ** 2) / 2.0)
     hi = max(rmse_x, rmse_y)
     ratio = min(rmse_x, rmse_y) / hi if hi else 1.0
+    nssda = CE90_SIGMA * sigma
+    emp = ce90_empirical(math.hypot(a, b) for a, b in zip(err_x, err_y))
     return {"n": n, "rmse_x": rmse_x, "rmse_y": rmse_y,
-            "ce90": CE90_SIGMA * sigma,
+            "ce90": emp if CE90_METHOD == "empirical" else nssda,
+            "ce90_empirical": emp, "ce90_nssda": nssda,
             "circular": ratio >= CE90_MIN_AXIS_RATIO}
+
+
+def error_summary(errors):
+    """Everything worth reporting about a set of (dx, dy) errors, in metres.
+
+    Per axis: mean (the bias), sample standard deviation (the scatter about
+    that bias), RMSE about zero (bias included -- the accuracy), min and max.
+    Radially: mean, RMSE and max of sqrt(dx^2 + dy^2). Then CE90 and the axis
+    ratio it is judged by, from accuracy_stats, so the file and the panel can
+    never disagree.
+    """
+    xs = [float(e[0]) for e in errors]
+    ys = [float(e[1]) for e in errors]
+    n = len(xs)
+    acc = accuracy_stats(xs, ys)
+    out = {"n": n, "ce90": acc["ce90"], "circular": acc["circular"],
+           "ce90_empirical": acc["ce90_empirical"], "ce90_nssda": acc["ce90_nssda"],
+           "rmse_x": acc["rmse_x"], "rmse_y": acc["rmse_y"]}
+    if n == 0:
+        return out
+
+    def mean(v):
+        return sum(v) / len(v)
+
+    def std(v):
+        if len(v) < 2:
+            return 0.0
+        m = mean(v)
+        return math.sqrt(sum((a - m) ** 2 for a in v) / (len(v) - 1))
+
+    rad = [math.hypot(a, b) for a, b in zip(xs, ys)]
+    hi = max(acc["rmse_x"], acc["rmse_y"])
+    out.update({
+        "mean_x": mean(xs), "mean_y": mean(ys),
+        "std_x": std(xs), "std_y": std(ys),
+        "min_x": min(xs), "max_x": max(xs),
+        "min_y": min(ys), "max_y": max(ys),
+        "mean_r": mean(rad), "rmse_r": math.sqrt(mean([r * r for r in rad])),
+        "max_r": max(rad),
+        "axis_ratio": (min(acc["rmse_x"], acc["rmse_y"]) / hi) if hi else 1.0,
+    })
+    return out
+
+
+def stats_rows(summary):
+    """(statistic, value, unit, note) rows for the stats file, in report order."""
+    n = summary["n"]
+    rows = [("n_points", str(n), "", "fully marked rows only")]
+    if n == 0:
+        return rows
+    f = lambda v: f"{v:.3f}"
+    rows += [
+        ("mean_dx", f(summary["mean_x"]), "m", "bias, Ref - In"),
+        ("mean_dy", f(summary["mean_y"]), "m", "bias, Ref - In"),
+        ("std_dx", f(summary["std_x"]), "m", "sample std (n-1)"),
+        ("std_dy", f(summary["std_y"]), "m", "sample std (n-1)"),
+        ("rmse_dx", f(summary["rmse_x"]), "m", "about zero, bias included"),
+        ("rmse_dy", f(summary["rmse_y"]), "m", "about zero, bias included"),
+        ("min_dx", f(summary["min_x"]), "m", ""),
+        ("max_dx", f(summary["max_x"]), "m", ""),
+        ("min_dy", f(summary["min_y"]), "m", ""),
+        ("max_dy", f(summary["max_y"]), "m", ""),
+        ("mean_radial", f(summary["mean_r"]), "m", "sqrt(dx^2 + dy^2)"),
+        ("rmse_radial", f(summary["rmse_r"]), "m", ""),
+        ("max_radial", f(summary["max_r"]), "m", ""),
+        ("ce90", f(summary["ce90"]), "m",
+         "90th percentile of the radial errors (as the mission team)"
+         if CE90_METHOD == "empirical" else
+         f"{CE90_SIGMA} x sqrt((rmse_dx^2 + rmse_dy^2) / 2)"),
+        ("ce90_nssda", f(summary["ce90_nssda"]), "m",
+         f"formula: {CE90_SIGMA} x sqrt((rmse_dx^2 + rmse_dy^2) / 2); assumes "
+         f"zero-mean circular errors"),
+        ("axis_ratio", f(summary["axis_ratio"]), "",
+         f"min/max rmse; the CE90 formula needs >= {CE90_MIN_AXIS_RATIO}"
+         + ("" if summary["circular"] else " -- NOT met, axes uneven")),
+    ]
+    return rows
 
 def csv_record(index, cells, in_lonlat, ref_lonlat):
     """One CSV row: the table's own six columns, then the row number and lon/lat.

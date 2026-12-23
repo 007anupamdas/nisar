@@ -81,7 +81,7 @@ PORTED = ['band_from_name', 'band_from_frequency', 'close_ring', 'is_data_value'
           'parse_meta_json', 'parse_meta_text', '_iso_text', 'parse_meta_iso_xml', 'meta_base_stem',
           'match_raster', 'parse_degree_tile', 'rank_name_fields', 'build_name_lookup',
           'resolve_index_name', 'pick_index_shapefile', 'detect_reference_mode', 'is_meta_file',
-          'accuracy_stats', 'csv_record']
+          'accuracy_stats', 'csv_record', 'ground_offset', 'ce90_empirical', 'error_summary', 'stats_rows']
 
 
 def _functions(path):
@@ -102,8 +102,8 @@ def test_rival_parity(rival_path):
     for fn in PORTED:
         check(f'ported {fn} identical to DPQED_rival.py', ours.get(fn) == theirs.get(fn))
     import automatch_rival as AR
-    if 'def save_csv(self)' in src:
-        i = src.index('def save_csv(self)')
+    if 'def save_csv(self' in src:
+        i = src.index('def save_csv(self')
         header = ast.literal_eval(src[src.index('w.writerow([', i) + len('w.writerow('):
                                       src.index('])', src.index('w.writerow([', i)) + 1])
         check('RIVAL CSV header identical', AR.RIVAL_HEADER, header)
@@ -299,8 +299,8 @@ def test_e2e_variants(tmp):
     best = os.path.join(out, 'RIVAL_BEST_G1A_SYNTH_L1_band1.csv')
     check('variants: RIVAL_BEST chosen among them', os.path.exists(best))
     for r in rows:
-        if r.get('mean_dx_m'):
-            ok = abs(float(r['mean_dx_m']) - 4013.0) < 10 and abs(float(r['mean_dy_m']) + 2487.0) < 10
+        if r.get('mean_dx_m'):                    # Ref - In, as RIVAL: the input is 4013 m east, 2487 m south
+            ok = abs(float(r['mean_dx_m']) + 4013.0) < 10 and abs(float(r['mean_dy_m']) - 2487.0) < 10
             print(f"      {r['detector']:<10} dE {float(r['mean_dx_m']):.1f}  dN {float(r['mean_dy_m']):.1f}  "
                   f"CE90 {float(r['ce90_m']):.1f}")
             check(f"variants: {r['detector']} recovers the offset", ok)
@@ -343,7 +343,7 @@ def test_e2e_distortion(tmp):
     if os.path.exists(det):
         d = pd.read_csv(det, encoding='utf-8-sig')
         tE, tN = S.distortion_field(d.In_X.values, d.In_Y.values, Ec, Nc)
-        eE, eN = np.abs(d.DX_Err.values - tE), np.abs(d.DY_Err.values - tN)
+        eE, eN = np.abs(-d.DX_Err.values - tE), np.abs(-d.DY_Err.values - tN)     # DX_Err: Ref - In
         print(f"      {len(d)} points from {d.source_file.nunique()} chips; |error - truth| median "
               f"{np.median(eE):.1f} / {np.median(eN):.1f} m, 95% {np.percentile(eE, 95):.1f} / "
               f"{np.percentile(eN, 95):.1f} m; true dE spans {tE.min():.0f}..{tE.max():.0f} m")
@@ -1127,6 +1127,7 @@ def test_interior_and_final(tmp):
 def test_report(tmp):
     """report: shapefile (readable by the reference-index reader), look-vector
     plot and RIVAL's statistics of a job's final points."""
+    import csv as _csvr
     import math
     import numpy as np
     import pandas as pd
@@ -1159,15 +1160,24 @@ def test_report(tmp):
             feats.append(f.read(ln * 2))
     _, dbf = refs._read_dbf(shp[:-4] + '.dbf')
     st = pd.read_csv(os.path.join(out, 'REPORT', 'REPORT_STATS.csv'))
-    check('report: FINAL files only; the shapefile holds every point with its errors; the plot and stats are written',
-          (len(rows), (shape_type, len(feats), len(dbf), abs(float(dbf[0]['DX_ERR']) - (dE[0])) < 0.01),
+    rad = np.sort(np.hypot(dE, dN))
+    with open(os.path.join(out, 'REPORT', 'RIVAL_FINAL_band3_stats.csv'), encoding='utf-8-sig') as f:
+        srows = {r_[0]: r_[1] for r_ in _csvr.reader(f)}
+    check('report: FINAL files only; the shapefile holds every point with its errors (Ref - In, as RIVAL now); the '
+          'plot and stats are written: CE90 the 90th percentile of the radial errors (the formula beside it), '
+          'RIVAL\'s own stats file per CSV',
+          (len(rows), (shape_type, len(feats), len(dbf), abs(float(dbf[0]['DX_ERR']) + dE[0]) < 0.01),
            os.path.exists(os.path.join(out, 'REPORT', 'RIVAL_FINAL_band3_vectors.png')),
-           int(st['n'].iloc[0]), abs(float(st['mean_dx_m'].iloc[0]) - 1000.0) < 20,
-           abs(float(st['ce90_m'].iloc[0]) - 2.146 * math.sqrt((1000.0 ** 2 + 500.0 ** 2) / 2)) < 60),
-          (1, (1, n, n, True), True, n, True, True))
+           int(st['n'].iloc[0]), abs(float(st['mean_dx_m'].iloc[0]) + 1000.0) < 20,
+           abs(float(st['ce90_m'].iloc[0]) - rad[int(math.floor(0.9 * (n - 1)))]) < 0.01,
+           abs(float(st['ce90_nssda_m'].iloc[0]) - 2.146 * math.sqrt((1000.0 ** 2 + 500.0 ** 2) / 2)) < 60,
+           (srows.get('n_points'), abs(float(srows.get('ce90', 0)) - float(st['ce90_m'].iloc[0])) < 0.01,
+            'ce90_nssda' in srows, srows.get('source'))),
+          (1, (1, n, n, True), True, n, True, True, True, (str(n), True, True, 'RIVAL_FINAL_band3.csv')))
     check('report: --all takes the other RIVAL files too', len(RP.report(out, all_files=True, quiet=True)), 2)
-    tcsv = os.path.join(tmp, 'manual_pts.csv')
-    pd.DataFrame({'In_X': [1, 2, 3], 'In_Y': [1, 2, 3], 'Ref_X': [0, 0, 0], 'Ref_Y': [0, 0, 0],
+    tcsv = os.path.join(tmp, 'manual_pts.csv')          # written In - Ref, as older RIVAL files: read as Ref - In
+    pd.DataFrame({'In_X': [500990.0, 511010.0, 521000.0], 'In_Y': [1599490.0, 1609510.0, 1619500.0],
+                  'Ref_X': [500000.0, 510000.0, 520000.0], 'Ref_Y': [1600000.0, 1610000.0, 1620000.0],
                   'DX_Err': [990.0, 1010.0, 1000.0], 'DY_Err': [-510.0, -490.0, -500.0]}).to_csv(tcsv, index=False)
     rows = RP.report(out, quiet=True, truth_csv=tcsv)
     # truth measured per band: each band's file scored against its own manual points
@@ -1177,7 +1187,9 @@ def test_report(tmp):
         pb = pd.DataFrame({'x1-map': E, 'y1-map': N, 'x2-map': E - (oe + rng.normal(0, 30, n)),
                            'y2-map': N - (on + rng.normal(0, 30, n))})
         R.write_rival_csv(pb, 'EPSG:32643', os.path.join(out2, f'RIVAL_FINAL_{band}.csv'))
-        pd.DataFrame({'In_X': [1, 2, 3], 'In_Y': [1, 2, 3], 'Ref_X': [0, 0, 0], 'Ref_Y': [0, 0, 0],
+        pd.DataFrame({'In_X': [500000.0 + oe - 10, 510000.0 + oe + 10, 520000.0 + oe],
+                      'In_Y': [1600000.0 + on - 10, 1610000.0 + on + 10, 1620000.0 + on],
+                      'Ref_X': [500000.0, 510000.0, 520000.0], 'Ref_Y': [1600000.0, 1610000.0, 1620000.0],
                       'DX_Err': [oe - 10, oe + 10, oe], 'DY_Err': [on - 10, on + 10, on]}).to_csv(
             os.path.join(tmp, f'pts_{band}.csv'), index=False)
     rb = RP.report(out2, quiet=True, truth_csv=os.path.join(tmp, 'pts_band4.csv'))
@@ -1868,9 +1880,14 @@ def test_presets(tmp):
           '(finest level) have a final point',
           (P.AUTO_STEPS, passes, P.auto_step_name(2)),
           ([(3, 2), (5, 3), (10, 5), (20, 5)], [True, False, False], 'auto_top10_agree5'))
+    check('presets auto ladder up to a limit: 8 -> top 3, 5, then 8 with the cut step\'s 5 agreeing; 4 -> 3, 4; '
+          '20 (and more: no slow) the whole ladder',
+          (P.auto_steps(8), P.auto_steps(4), P.auto_steps(20), P.auto_steps(40), P.auto_name(8, 5)),
+          ([(3, 2), (5, 3), (8, 5)], [(3, 2), (4, 3)], P.AUTO_STEPS, P.AUTO_STEPS, 'auto_top8_agree5'))
     import pandas as _pd2
     tw = os.path.join(tmp, 'pts_band4.csv')
-    _pd2.DataFrame({'In_X': [0, 1], 'In_Y': [0, 1], 'Ref_X': [0, 0], 'Ref_Y': [0, 0], 'DX_Err': [14000.0, 9000.0],
+    _pd2.DataFrame({'In_X': [514000.0, 509000.0], 'In_Y': [1616000.0, 1603000.0], 'Ref_X': [500000.0, 500000.0],
+                    'Ref_Y': [1600000.0, 1600000.0], 'DX_Err': [14000.0, 9000.0],
                     'DY_Err': [16000.0, 3000.0]}).to_csv(tw, index=False)
     jw, nw = P.job_for('MV', '/d/G1A_MV_x.tif', '/ref', '/out', tw, presets=pre)
     jh, _ = P.job_for('HS', '/d/G1A_HS_x.tif', '/ref', '/out', tw, presets=pre)
@@ -2091,6 +2108,18 @@ def test_gui_run(tmp):
     w.mode.setCurrentText('fast')
     lab_fast = w.btn_all.text()
     w.mode.setCurrentText(saved_mode)
+    w.auto_max.setValue(8)
+    lab8, steps8 = w.btn_auto.text(), w.auto_steps()
+    name8, job8 = w.auto_job(2)
+    f8 = w.fields()
+    w.auto_max.setValue(20)
+    w.set_fields(dict(f8, auto_max=5))
+    restored = (w.auto_max.value(), w.btn_auto.text())
+    w.auto_max.setValue(20)
+    check('run window: auto climbs only up to the limit set beside it (8: top 3, 5, then 8), queued with each run',
+          (lab8, steps8, name8, job8['cross_top_n'] <= 8, job8['cross_min_agree'], f8['auto_max'], restored),
+          ('Run auto (top 3 → 5 → 8)', [(3, 2), (5, 3), (8, 5)], 'auto_top8_agree5', True,
+           min(5, job8['cross_top_n']), 8, (5, 'Run auto (top 3 → 5)')))
     check('run window: no slow tier; the tiers run up to the chosen preset (medium: all three); queued as their own '
           'items',
           ([w.mode.itemText(i) for i in range(w.mode.count())], tiers_med, lab_med, lab_fast,
@@ -3243,7 +3272,8 @@ def auto_windows_check(tmp):
     import pandas as _pd
     import automatch_job as J
     big = os.path.join(tmp, 'pts_big.csv')
-    _pd.DataFrame({'In_X': [0, 1], 'In_Y': [0, 1], 'Ref_X': [0, 0], 'Ref_Y': [0, 0], 'DX_Err': [25000.0, 1000.0],
+    _pd.DataFrame({'In_X': [525000.0, 501000.0], 'In_Y': [1600000.0, 1610000.0], 'Ref_X': [500000.0, 500000.0],
+                   'Ref_Y': [1600000.0, 1610000.0], 'DX_Err': [25000.0, 1000.0],
                    'DY_Err': [0.0, 0.0], 'Row': [1, 2], 'In_Lon': [75.0, 75.1], 'In_Lat': [15.0, 15.1],
                    'Ref_Lon': [74.77, 75.09], 'Ref_Lat': [15.0, 15.1]}).to_csv(big, index=False)
     mv, n1 = J.auto_windows({'input_path': '/d/G1A_MV_x.tif', 'window_sizes': ['auto']})
@@ -6398,6 +6428,84 @@ def report_rival_style_check(tmp):
           (True, 0, True, False))
 
 
+def rival_stats_check(tmp):
+    """Errors and statistics as RIVAL computes them now (the mission team's
+    conventions): Ref - In; a lat/lon input measured on the ground (true east /
+    north, RIVAL's ground_offset), a projected one on its own grid; CE90 the
+    90th percentile of the radial errors, the formula kept as ce90_nssda; a
+    file written the other way round (In - Ref, as the mission team's own and
+    older ones) read as Ref - In."""
+    import contextlib
+    import io
+    import json
+    import math
+    import numpy as np
+    import pandas as pd
+    from pyproj import Transformer
+    import automatch_refs as refs
+    import automatch_report as RP
+    import automatch_rival as R
+    import automatch_truth as T
+    rng = np.random.default_rng(31)
+    jd = os.path.join(tmp, 'rival_stats_job')
+    os.makedirs(jd, exist_ok=True)
+    with open(os.path.join(jd, 'job_used.json'), 'w', encoding='utf-8') as f:
+        json.dump({'input_path': '/nowhere/G1A_MV_scene.tif'}, f)
+    pd.DataFrame([{'working_crs': 'EPSG:32644', 'error_frame': 'ground'}]).to_csv(
+        os.path.join(jd, 'RUN_MANIFEST.csv'), index=False)
+    n = 40                                            # 400 km west of zone 44's meridian: grid and ground differ
+    E, N = rng.uniform(90000, 130000, n), rng.uniform(2750000, 2800000, n)
+    dE, dN = -9000.0 + rng.normal(0, 40, n), -12500.0 + rng.normal(0, 40, n)     # In - Ref on the grid
+    pts = pd.DataFrame({'x1-map': E, 'y1-map': N, 'x2-map': E - dE, 'y2-map': N - dN})
+    path = os.path.join(jd, 'RIVAL_FINAL_band4.csv')
+    R.write_rival_csv(pts, 'EPSG:32644', path)
+    d = pd.read_csv(path)
+    to_ll = Transformer.from_crs('EPSG:32644', 'EPSG:4326', always_xy=True)
+    il, ia = to_ll.transform(E, N)
+    rl, ra = to_ll.transform(E - dE, N - dN)
+    want = [tuple(-v for v in refs.ground_offset((a, b), (c, e))) for a, b, c, e in zip(il, ia, rl, ra)]
+    gx = np.array([w[0] for w in want])
+    gy = np.array([w[1] for w in want])
+    check('RIVAL errors: a lat/lon input (error_frame ground) has DX_Err / DY_Err on the ground, Ref - In -- RIVAL\'s '
+          'ground_offset to the millimetre -- not the UTM grid difference (hundreds of metres away here)',
+          (T.error_frame_of(path), float(np.abs(d['DX_Err'] - gx).max()) < 0.001,
+           float(np.abs(d['DY_Err'] - gy).max()) < 0.001, float(np.abs(d['DX_Err'] + dE).max()) > 100),
+          ('ground', True, True, True))
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows = RP.report(jd, quiet=True)
+    r0 = rows[0]
+    rad = np.sort(np.hypot(gx, gy))
+    sig = math.sqrt((np.mean(gx ** 2) + np.mean(gy ** 2)) / 2.0)
+    check('RIVAL statistics: mean and RMSE of those errors, CE90 the 90th percentile of the radial errors (sorted, '
+          'index floor(0.9 (n - 1))), the formula as ce90_nssda; RIVAL\'s stats file beside the plot',
+          (abs(r0['mean_dx_m'] - float(gx.mean())) < 0.01, abs(r0['rmse_y_m'] - math.sqrt(float(np.mean(gy ** 2)))) < 0.01,
+           abs(r0['ce90_m'] - float(rad[int(math.floor(0.9 * (n - 1)))])) < 0.01,
+           abs(r0['ce90_nssda_m'] - 2.146 * sig) < 0.01,
+           os.path.exists(os.path.join(jd, 'REPORT', 'RIVAL_FINAL_band4_stats.csv'))),
+          (True, True, True, True, True))
+    mission = os.path.join(jd, 'theirs.csv')           # In - Ref written, as the mission team's own CSV
+    d.assign(DX_Err=-d['DX_Err'], DY_Err=-d['DY_Err']).to_csv(mission, index=False)
+    with contextlib.redirect_stdout(io.StringIO()):
+        RP.report(mission, quiet=True)
+    st = pd.read_csv(os.path.join(jd, 'REPORT', 'REPORT_STATS_theirs.csv')).iloc[0]
+    with open(os.path.join(jd, 'REPORT', 'theirs_stats.csv'), encoding='utf-8-sig') as f:
+        keys = [line.split(',')[0] for line in f.read().splitlines()]
+    check('RIVAL statistics: a file written In - Ref (the mission team\'s, older ones) read as Ref - In, its columns '
+          'as written; its stats file in RIVAL\'s rows',
+          (abs(st['mean_dx_m'] - float(gx.mean())) < 0.01, st['error_frame'],
+           keys[:3], [k for k in keys if k in ('ce90', 'ce90_nssda', 'axis_ratio', 'error_frame', 'source')]),
+          (True, 'as written', ['Statistic', 'n_points', 'mean_dx'],
+           ['ce90', 'ce90_nssda', 'axis_ratio', 'error_frame', 'source']))
+    pd.DataFrame([{'working_crs': 'EPSG:32644', 'error_frame': 'grid'}]).to_csv(
+        os.path.join(jd, 'RUN_MANIFEST.csv'), index=False)
+    T._FRAME_CACHE.clear()
+    R.write_rival_csv(pts, 'EPSG:32644', path)
+    g = pd.read_csv(path)
+    check('RIVAL errors: a projected input (error_frame grid) on its own grid, Ref - In',
+          float(np.abs(g['DX_Err'] + dE).max()) < 0.01, True)
+    T._FRAME_CACHE.clear()
+
+
 def truthcheck_files_check(tmp):
     """Point files from any tool (RIVAL CSV) against one truth file, scored
     alike: a file that follows the scene's changing error beats one with a
@@ -7470,6 +7578,7 @@ def main():
         test_pair_cache_fast(tmp)
         truthcheck_files_check(tmp)
         report_rival_style_check(tmp)
+        rival_stats_check(tmp)
         cloudfilter_share_check(tmp)
         rival_read_retry_check(tmp)
         test_rival_parity(a.rival)

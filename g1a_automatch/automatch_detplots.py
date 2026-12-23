@@ -107,7 +107,7 @@ def run(job_dir: str, truth_csv: str = '', within: float = 1.5, max_n: int = 8, 
                                        truth, 5000.0)
                 row.update(truth_rmse_agreed_m=sc.get('truth_rmse_m'), truth_reached_agreed=sc.get('truth_reached'),
                            mean_dE_m=round(float(mine['dE'].mean()), 1), mean_dN_m=round(float(mine['dN'].mean()), 1))
-                p = [{'In_X': e, 'In_Y': n, 'DX_Err': de, 'DY_Err': dn} for e, n, de, dn in
+                p = [{'In_X': e, 'In_Y': n, 'DX_Err': -de, 'DY_Err': -dn} for e, n, de, dn in   # Ref - In
                      zip(mine['E'], mine['N'], mine['dE'], mine['dN'])]
                 every += p
                 name = re.sub(r'[^A-Za-z0-9._+-]+', '_', f"{pre}{c['detector']}_{c['matcher']}")
