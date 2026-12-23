@@ -112,14 +112,15 @@ def run(job_dir: str, truth_csv: str = '', within: float = 1.5, max_n: int = 8, 
                 every += p
                 name = re.sub(r'[^A-Za-z0-9._+-]+', '_', f"{pre}{c['detector']}_{c['matcher']}")
                 png = os.path.join(plots, f'{name}_vectors.png')
-                RP.plot_vectors(p, png, st=RP.stats(p), ctx=dict(ctx, title=(ctx.get('title') or '') + (
-                    f"   {c['detector']} + {c['matcher']}: {len(mine)} agreed point(s)")))
+                RP.plot_vectors(p, png, st=RP.stats(p), ctx=dict(ctx, title='\n'.join(v for v in (
+                    ctx.get('title') or '', f"{c['detector']} + {c['matcher']}: {len(mine)} agreed point(s)") if v)))
                 row['plot'] = png
             rows.append(row)
         if every:
             RP.plot_vectors(every, os.path.join(plots, f'{pre}ALL_AGREED_vectors.png'), st=RP.stats(every),
-                            ctx=dict(ctx, title=(ctx.get('title') or '') + f'   {len(cfgs)} methods close to the '
-                                                 f'manual points: {len(every)} agreed point(s)'))
+                            ctx=dict(ctx, title='\n'.join(v for v in (
+                                ctx.get('title') or '', f'{len(cfgs)} methods close to the manual points: '
+                                                        f'{len(every)} agreed point(s)') if v)))
     df = pd.DataFrame(rows)
     df.to_csv(os.path.join(plots, 'DETECTOR_PLOTS.csv'), index=False)
     out['methods'] = rows

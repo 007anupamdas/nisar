@@ -62,7 +62,8 @@ def read_points(csv_path: str) -> List[Dict]:
 def stats(points: List[Dict]) -> Dict:
     """RIVAL's statistics of a point set (automatch_refs.accuracy_stats: RMSE
     about zero, CE90 from the mean of the two axes) plus mean, median, std
-    and the largest error."""
+    (the sample standard deviation, as RIVAL's error_summary) and the largest
+    error."""
     import numpy as np
     import automatch_refs as refs
     dx = [p['DX_Err'] for p in points]
@@ -73,8 +74,10 @@ def stats(points: List[Dict]) -> Dict:
     if dx:
         a, b = np.asarray(dx), np.asarray(dy)
         d = np.hypot(a, b)
+        dof = 1 if len(a) > 1 else 0
         out.update({'mean_dx_m': float(a.mean()), 'mean_dy_m': float(b.mean()), 'median_dx_m': float(np.median(a)),
-                    'median_dy_m': float(np.median(b)), 'std_dx_m': float(a.std()), 'std_dy_m': float(b.std()),
+                    'median_dy_m': float(np.median(b)), 'std_dx_m': float(a.std(ddof=dof)),
+                    'std_dy_m': float(b.std(ddof=dof)),
                     'mean_dist_m': float(d.mean()), 'max_dist_m': float(d.max()),
                     'rmse_m': float(math.sqrt((a * a + b * b).mean()))})
     return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in out.items()}
@@ -128,7 +131,7 @@ def plot_context(job_dir: str, truth_csv: str = '') -> Dict:
     """What a job's look-vector plots share: the working CRS, the scene's
     extent and outline, the product's quicklook PNG (from the product folder,
     else an overview of the input) as background, the truth points and the
-    title Satellite - Sensor - Session - Strip from the product metadata.
+    title as RIVAL writes it (scene_title) from the product metadata.
     Anything that cannot be read here is left out."""
     ctx: Dict = {'title': '', 'extent': None, 'background': None, 'truth': None, 'crs': ''}
     try:
@@ -143,21 +146,7 @@ def plot_context(job_dir: str, truth_csv: str = '') -> Dict:
         loc = next((p for p in (inp, X.local_path(inp, job_dir, job.get('output_dir') or ''), X._by_share(inp))
                     if p and os.path.isfile(p)), '')
         meta = P.product_meta(loc) if loc else {}
-        name = os.path.basename(inp)
-        sat = meta.get('SatID') or meta.get('SatelliteID') or meta.get('Satellite') or meta.get('Mission') or (
-            name.split('_')[0] if name.startswith(('G1A', 'C3', 'E0')) else '')
-        sensor = meta.get('Sensor') or (name.split('_')[1] if name.startswith('G1A_') else '')
-        session = (meta.get('SessionNumber') or meta.get('SessionNo') or meta.get('Session')
-                   or meta.get('ImagingOrbitNo') or '')
-        strip = meta.get('StripNumber') or meta.get('SegmentNumber') or meta.get('StripNo') or ''
-        dop = meta.get('DateOfPass') or meta.get('DateofPass') or meta.get('DOP') or ''
-        try:
-            from datetime import datetime as _dt
-            dop = _dt.strptime(str(dop).strip(), '%d-%b-%Y').strftime('%d-%b-%Y')     # 17-Nov-2026
-        except ValueError:
-            pass
-        ss = '/'.join(str(v) for v in (session, strip) if str(v).strip())
-        ctx['title'] = (f'{sat}: ' if sat else '') + ' '.join(str(v) for v in (sensor, dop, ss) if str(v).strip())
+        ctx['title'] = scene_title(title_values(loc or inp))
         if loc and ctx['crs']:
             ctx.update(_scene_background(loc, ctx['crs'], prod_extent(meta, ctx['crs'])))
         tcsv = truth_csv or X.job_truth_csv(job_dir)
@@ -167,6 +156,94 @@ def plot_context(job_dir: str, truth_csv: str = '') -> Dict:
     except Exception as e:
         print(f'[Report] plot context partly unavailable ({type(e).__name__}: {e})')
     return ctx
+
+
+# The title's fields in the product metadata, as RIVAL reads them (TITLE_KEYS
+# of DPQED_rival.py): BAND_META.txt keys, then the special products' XML tags.
+TITLE_KEYS = {
+    'sat': ('SatID', 'SatelliteID', 'Satellite', 'Mission', 'SATID'),
+    'sensor': ('Sensor', 'SENSORNAME'),
+    'session': ('SessionNumber', 'SessionNo', 'Session', 'SESSION_NUMBER'),
+    'strip': ('StripNumber', 'StripNo', 'StripId', 'STRIPID'),
+    'date': ('DateOfPass', 'DateofPass', 'DOP', 'DATEOFPASS'),
+    'direction': ('ImgDirection', 'ImagingDirection', 'IMAGING_DIRECTION'),
+}
+# a product name such as G1AHS026111104EX000006_S062321_E063509_11112026DIP_DQ_ort
+PRODUCT_NAME_RE = re.compile(r'^([A-Z]\w{2})([A-Z]{2})(\d{9})[A-Z]{2}(\d{6})_S\d+_E\d+_(\d{2})(\d{2})(\d{4})')
+
+
+def title_values(input_path: str) -> Dict[str, str]:
+    """{sat, sensor, session, strip, date, direction} of the product, read as
+    RIVAL reads them for its title: the metadata beside the image (key = value
+    .txt such as BAND_META.txt, an .xml with a tag per value), else the
+    product's name (PRODUCT_NAME_RE; then G1A_<sensor>_... names give the
+    satellite and sensor). Empty values for what neither gives."""
+    vals: Dict[str, str] = {}
+    try:
+        import automatch_presets as P
+        metas = P.meta_files(input_path) if input_path and os.path.exists(input_path) else []
+    except Exception:
+        metas = []
+    for meta in metas:
+        try:
+            if meta.lower().endswith('.xml'):
+                import xml.etree.ElementTree as ET
+                for el in ET.parse(meta).getroot().iter():
+                    if el.text and el.text.strip() and el.tag not in vals:
+                        vals[el.tag] = el.text.strip()
+            else:
+                with open(meta, encoding='utf-8', errors='replace') as f:
+                    for line in f:
+                        if '=' in line:
+                            k, v = line.split('=', 1)
+                            vals.setdefault(k.strip(), v.strip())
+        except Exception:
+            continue
+    got = {}
+    for field, keys in TITLE_KEYS.items():
+        v = next((vals[k] for k in keys if vals.get(k) and vals[k] not in ('-9999', '-9999.')), '')
+        got[field] = ' '.join(str(v).strip().strip('"').split())          # no padding
+    names = [os.path.basename(input_path or ''),            # the image's name, then its folder's
+             os.path.basename(os.path.dirname(os.path.abspath(input_path))) if input_path else '']
+    if not any(got.values()):
+        for name in names:
+            m = PRODUCT_NAME_RE.search(name)
+            if m:
+                sat, sensor, session, strip, dd, mm, yyyy = m.groups()
+                got.update(sat=sat, sensor=sensor, session=session, strip=strip, date=f'{dd}-{mm}-{yyyy}')
+                break
+    if not any(got.values()):
+        for name in names:
+            if name.startswith(('G1A', 'C3', 'E0')):
+                got['sat'] = name.split('_')[0]
+                if name.startswith('G1A_') and len(name.split('_')) > 1:
+                    got['sensor'] = name.split('_')[1]
+                break
+    return got
+
+
+def scene_title(got: Dict[str, str]) -> str:
+    """RIVAL's title: 'G1A: MV Direction: D DOP: 17-Dec-2026 Session: S Strip: 6'
+    (the date as dd-Mon-yyyy, the strip without its leading zeros; a field
+    left out when unknown)."""
+    from datetime import datetime as _dt
+    dop = got.get('date', '') or ''
+    for fmt in ('%d-%b-%Y', '%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d'):
+        try:
+            dop = _dt.strptime(dop, fmt).strftime('%d-%b-%Y')            # 17-Dec-2026
+            break
+        except ValueError:
+            pass
+    strip = got.get('strip', '') or ''
+    if strip.isdigit():
+        strip = str(int(strip))                                          # 000006 -> 6
+    body = ' '.join(v for v in (
+        got.get('sensor', ''),
+        f"Direction: {got['direction']}" if got.get('direction') else '',
+        f'DOP: {dop}' if dop else '',
+        f"Session: {got['session']}" if got.get('session') else '',
+        f'Strip: {strip}' if strip else '') if v)
+    return (f"{got['sat']}: " if got.get('sat') else '') + body
 
 
 def prod_extent(meta: Dict, crs: str):
@@ -228,24 +305,75 @@ def _scene_background(raster: str, crs: str, prod_ext=None) -> Dict:
     return {'extent': ext, 'background': (img, ext) if img is not None else None}
 
 
-# The look-vector plot's settings, as DPQED_rival.py (plot_look_vectors) on the
-# l-band-accuracy-cog branch: bright colours only (cyan -> green -> yellow ->
-# orange -> red) so every arrow stands out on the scene, white point markers,
-# 'Error (km)' over a short colour bar, bold 16 pt axis labels and bold ticks,
-# the RMSE under the title and Mean / Std / CE90 below the plot.
+# The look-vector plot as RIVAL draws it (DPQED_rival.py, plot_look_vectors on
+# the l-band-accuracy-cog branch, itself ported from here): bright colours only
+# (cyan -> green -> yellow -> orange -> red) so every arrow stands out on the
+# scene, white point markers, 'Error (m)' / 'Error (km)' over a short colour
+# bar; 'Longitude' / 'Latitude' (else 'E (km)' / 'N (km)') in bold 16 pt with
+# bold ticks, latitude on whole degrees; the title (scene_title) over
+# 'RMSE n N / e E' in bold 14 pt; Mean / Std / CE90 below the plot.
 BRIGHT = ((0, 200, 255), (0, 220, 120), (255, 230, 0), (255, 140, 0), (255, 40, 40))
+# The manual points: magenta, RIVAL's colour for the pick being measured
+# (MARKER_COLOR_INPUT), and outside the bright scale, whose top end is red.
+MANUAL_COLOR = '#ff00ff'
 
 
 def error_unit(errors_m) -> str:
-    """'m' when the errors are metres (90 % of them under 1 km), else 'km'."""
+    """'m' when every error is under a kilometre, else 'km' (RIVAL's
+    error_unit: a plot of 40 m errors reads in metres, one of 2.7 km in km)."""
     import numpy as np
     e = np.asarray([v for v in errors_m if v == v], float)
-    return 'm' if len(e) and float(np.percentile(np.abs(e), 90)) < 1000.0 else 'km'
+    return 'm' if len(e) and float(np.abs(e).max()) < 1000.0 else 'km'
 
 
 def _len(v, unit: str = 'km') -> str:
+    """RIVAL's _fmt_err: metres to one decimal, km to three."""
     v = float(v or 0)
-    return f'{v:.0f} m' if unit == 'm' else f'{v / 1000.0:.3f} km'
+    return f'{v:.1f} m' if unit == 'm' else f'{v / 1000.0:.3f} km'
+
+
+def degree_ticks(lo: float, hi: float) -> List[float]:
+    """Latitude ticks every whole degree; finer (nice steps) only when the scene
+    spans less than two degrees, so there are always some (RIVAL's)."""
+    if hi - lo >= 2.0:
+        return [float(v) for v in range(int(math.ceil(lo)), int(math.floor(hi)) + 1)]
+    return _nice_ticks(lo, hi, 4)
+
+
+def _nice_ticks(lo: float, hi: float, want: int) -> List[float]:
+    for step in (0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if (hi - lo) / step <= want:
+            k0 = math.ceil(lo / step)
+            return [round((k0 + i) * step, 6) for i in range(int(math.floor(hi / step)) - k0 + 1)]
+    return [lo, hi]
+
+
+def _fit_title(fig, ax, margin_in: float = 0.1) -> None:
+    """Keep the axes' title inside the figure: moved sideways when it runs past
+    an edge (a long scene title over a narrow, tall scene), its lines wrapped
+    at spaces when it is wider than the figure itself."""
+    import textwrap
+    t = ax.title
+    W = fig.get_figwidth() * fig.dpi
+    m = margin_in * fig.dpi
+    for _ in range(6):
+        fig.canvas.draw()
+        bb = t.get_window_extent(fig.canvas.get_renderer())
+        if bb.width > W - 2 * m:                        # wider than the page: wrap its longest line
+            lines = t.get_text().split('\n')
+            i = max(range(len(lines)), key=lambda k: len(lines[k]))
+            if len(lines[i]) < 12:
+                return
+            keep = max(10, int(len(lines[i]) * (W - 2 * m) / bb.width) - 1)
+            lines[i:i + 1] = textwrap.wrap(lines[i], keep) or [lines[i]]
+            t.set_text('\n'.join(lines))
+            continue
+        shift = (m - bb.x0) if bb.x0 < m else ((W - m) - bb.x1) if bb.x1 > W - m else 0.0
+        if not shift:
+            return
+        ab = ax.get_window_extent(fig.canvas.get_renderer())
+        x, y = t.get_position()
+        t.set_position((x + shift / max(ab.width, 1.0), y))
 
 
 def _ne(st: Dict, ky: str, kx: str, unit: str = 'km') -> str:
@@ -276,7 +404,7 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
     product's quicklook; the truth points (manual) marked with their own
     arrows. The figure takes the scene's shape (a long HS strip: a long
     figure), the colour scale lies along its longer edge, the statistics
-    below it, the title Satellite - Sensor - Session - Strip."""
+    below it, the title as RIVAL writes it (scene_title)."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -302,12 +430,13 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
     L = 15.0
     if wide:
         mw, mh = L, max(2.0, L * H / W)
-        left, right, top, bottom = 1.2, 1.2, 0.75, 1.75     # page room for an edge arrow
+        extra = 0.3 if (st and ctx.get('manual')) else 0.0  # a second statistics line: the manual points
+        left, right, top, bottom = 1.2, 1.2, 0.75, 1.45 + extra   # page room for an edge arrow
         fw, fh = left + mw + right, top + mh + bottom
         ax = fig_ax = (left / fw, bottom / fh, mw / fw, mh / fh)
-        cax_r = ((left + 0.35 * mw) / fw, 0.85 / fh, 0.3 * mw / fw, 0.12 / fh)
-        key_xy = ((left + 0.72 * mw) / fw, 0.9 / fh)
-        stat_xy, stat_ha, stat_va = (0.5, 0.15 / fh), 'center', 'bottom'
+        cax_r = ((left + 0.35 * mw) / fw, (0.55 + extra) / fh, 0.3 * mw / fw, 0.12 / fh)
+        key_xy = ((left + 0.72 * mw) / fw, (0.6 + extra) / fh)
+        stat_xy, stat_ha, stat_va = (0.5, 0.06 / fh), 'center', 'bottom'
     else:
         mh, mw = L, max(2.0, L * W / H)
         left, top, bottom = 0.9, 1.1, 0.8
@@ -347,8 +476,8 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
     if tr is not None and len(tr):
         tx, ty = tr['E'].to_numpy() / 1000.0, tr['N'].to_numpy() / 1000.0
         ax.quiver(tx, ty, -tr['dE'].to_numpy() / 1000.0, -tr['dN'].to_numpy() / 1000.0, angles='xy',
-                  scale_units='xy', scale=scale, units='inches', width=0.05, color='red', zorder=5)
-        ax.scatter(tx, ty, s=90, marker='*', c='red', edgecolors='white', linewidths=0.8, zorder=6,
+                  scale_units='xy', scale=scale, units='inches', width=0.05, color=MANUAL_COLOR, zorder=5)
+        ax.scatter(tx, ty, s=90, marker='*', c=MANUAL_COLOR, edgecolors='white', linewidths=0.8, zorder=6,
                    label=f'manual points ({len(tr)})')
         ax.legend(loc='upper left', fontsize=9, framealpha=0.85)
     ax.set_xlim(e0, e1)
@@ -382,9 +511,9 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
                         return [round(v, 6) for v in np.arange(np.ceil(lo / st) * st, hi + 1e-9, st)]
                 return [lo, hi]
             nx = 10 if W >= H else 4
-            ny = 4 if W >= H else 10
             ax.xaxis.set_major_locator(FixedLocator([to_xy.transform(v, latc)[0] / 1000.0 for v in nice(lon0, lon1, nx)]))
-            ax.yaxis.set_major_locator(FixedLocator([to_xy.transform(lonc, v)[1] / 1000.0 for v in nice(lat0, lat1, ny)]))
+            ax.yaxis.set_major_locator(FixedLocator([to_xy.transform(lonc, v)[1] / 1000.0
+                                                     for v in degree_ticks(lat0, lat1)]))
             ax.xaxis.set_major_formatter(FuncFormatter(lon_of))
             ax.yaxis.set_major_formatter(FuncFormatter(lat_of))
             ax.set_xlabel('Longitude', fontweight='bold', fontsize=16)
@@ -402,7 +531,7 @@ def plot_vectors(points: List[Dict], png: str, title: str = '', st: Optional[Dic
         if not wide:
             txt = txt.replace('   |   ', '\n')
         fig.text(*stat_xy, txt, ha=stat_ha, va=stat_va, fontsize=11)
-    fig.canvas.draw()                        # tick labels exist once drawn: bold them
+    _fit_title(fig, ax)                      # draws the figure: the tick labels now exist, bold them
     for t in ax.get_xticklabels() + ax.get_yticklabels():
         t.set_fontweight('bold')
     fig.savefig(png, dpi=150)

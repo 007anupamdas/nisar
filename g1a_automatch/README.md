@@ -450,10 +450,20 @@ The look-vector plot takes the scene's own shape (a long HS strip gives a
 long, narrow figure), over the extent of the product's corners (`ProdULLat`
 ... `ProdLLLon` of BAND_META; the raster's bounds without them), with the
 product's quicklook PNG from the product folder as background (an overview
-of the raster without one), the manual points as red stars with their own
-red arrows, the colour scale along the longer edge, the statistics of the
-points and of the manual points outside the map, and the title
-Satellite - Sensor - Session - Strip from the metadata.
+of the raster without one), the manual points as magenta stars with their own
+magenta arrows (RIVAL's colour for the pick being measured, and outside the
+arrows' colour scale, whose top end is red), the colour scale along the longer
+edge, the statistics of the points and of the manual points outside the map.
+Titles and axes as RIVAL's own look-vector plot (`DPQED_rival.py`): the title
+`G1A: MV Direction: Ascending DOP: 17-Dec-2026 Session: 261217045239 Strip: 5`
+from the metadata beside the image (BAND_META.txt, or a special product's
+XML; else the product's name) over `RMSE n N / e E` (metres to one decimal
+when every error is under a kilometre, else km to three); `Longitude` /
+`Latitude` (`E (km)` / `N (km)` without the CRS) in bold, latitude on whole
+degrees; `Error (m)` / `Error (km)` over the colour bar; the standard
+deviation the sample one, as RIVAL's. A title too long for a narrow scene's
+figure moves or wraps to stay on the page. The detector plots put their
+method on a line of its own under the title.
 
 **Several presets on one input.** In the run window, the tiers button runs
 the presets from fastest up to the one chosen under **Preset** (*medium*:

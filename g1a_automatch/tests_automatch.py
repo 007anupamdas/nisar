@@ -102,10 +102,22 @@ def test_rival_parity(rival_path):
     for fn in PORTED:
         check(f'ported {fn} identical to DPQED_rival.py', ours.get(fn) == theirs.get(fn))
     import automatch_rival as AR
-    i = src.index('def save_csv(self)')
-    header = ast.literal_eval(src[src.index('w.writerow([', i) + len('w.writerow('):
-                                  src.index('])', src.index('w.writerow([', i)) + 1])
-    check('RIVAL CSV header identical', AR.RIVAL_HEADER, header)
+    if 'def save_csv(self)' in src:
+        i = src.index('def save_csv(self)')
+        header = ast.literal_eval(src[src.index('w.writerow([', i) + len('w.writerow('):
+                                      src.index('])', src.index('w.writerow([', i)) + 1])
+        check('RIVAL CSV header identical', AR.RIVAL_HEADER, header)
+    else:
+        print('SKIP  RIVAL CSV header (this DPQED_rival.py has no save_csv)')
+    if 'TITLE_KEYS = {' in src:                  # the look-vector plot's title: the same fields, the same name pattern
+        import automatch_report as RP
+        i = src.index('TITLE_KEYS = {')
+        keys = ast.literal_eval(src[src.index('{', i):src.index('}', i) + 1])
+        check('report title fields identical to DPQED_rival.py (TITLE_KEYS)', RP.TITLE_KEYS, keys)
+        i = src.index('PRODUCT_NAME_RE = re.compile(')
+        j = src.index('r"', i)
+        pat = ast.literal_eval(src[j:src.index('")', j) + 1])
+        check('report product-name pattern identical to DPQED_rival.py', RP.PRODUCT_NAME_RE.pattern, pat)
 
 
 # ── engine pure helpers ──────────────────────────────────────────────────────
@@ -6195,6 +6207,74 @@ def cloudfilter_share_check(tmp):
           (os.path.normpath(seen.get('weights') or ''), info.get('sensor')), (os.path.normpath(wd), 'MV'))
 
 
+def report_rival_style_check(tmp):
+    """The report's look-vector plots as RIVAL draws them: its title (Satellite:
+    Sensor Direction: .. DOP: .. Session: .. Strip: ..) from the metadata beside
+    the image, else from the product's name; the RMSE line in metres to one
+    decimal when every error is under a kilometre; latitude on whole degrees;
+    the sample standard deviation; the manual points magenta; a long title kept
+    inside a narrow figure."""
+    import numpy as np
+    import pandas as pd
+    from PIL import Image
+    import automatch_report as RP
+    d = os.path.join(tmp, 'rival_style', 'G1A_MV_G_17DEC2026_261217045239_26121706_SPLC00GTD_5_1')
+    os.makedirs(d, exist_ok=True)
+    tif = os.path.join(d, 'BAND4.tif')
+    open(tif, 'wb').close()
+    with open(os.path.join(d, 'BAND_META.txt'), 'w', encoding='utf-8') as f:
+        f.write('SatID = G1A\nSensor = MV\nImgDirection = Ascending\nDateOfPass = 17-DEC-2026\n'
+                'SessionNumber = 261217045239\nStripNumber = 000005\n')
+    x = os.path.join(tmp, 'rival_style', 'special')
+    os.makedirs(x, exist_ok=True)
+    xtif = os.path.join(x, 'SPECIAL.tif')
+    open(xtif, 'wb').close()
+    with open(os.path.join(x, 'SPECIAL_META.xml'), 'w', encoding='utf-8') as f:
+        f.write('<META><SATID>G1A</SATID><SENSORNAME>HS</SENSORNAME><DATEOFPASS>2026-11-11</DATEOFPASS>'
+                '<SESSION_NUMBER>026111104</SESSION_NUMBER><STRIPID>-9999</STRIPID></META>')
+    check('report plots: the title as RIVAL writes it, from BAND_META.txt; from a special product\'s XML (a -9999 '
+          'left out); from the product\'s name; from a G1A_<sensor>_ folder name',
+          (RP.scene_title(RP.title_values(tif)), RP.scene_title(RP.title_values(xtif)),
+           RP.scene_title(RP.title_values('/x/G1AHS026111104EX000006_S062321_E063509_11112026DIP_DQ_ort.tif')),
+           RP.scene_title(RP.title_values('/nowhere/G1A_MV_G_17DEC2026_261217045239/BAND4.tif'))),
+          ('G1A: MV Direction: Ascending DOP: 17-Dec-2026 Session: 261217045239 Strip: 5',
+           'G1A: HS DOP: 11-Nov-2026 Session: 026111104', 'G1A: HS DOP: 11-Nov-2026 Session: 026111104 Strip: 6',
+           'G1A: MV'))
+    small = [{'DX_Err': v, 'DY_Err': w} for v, w in ((10.0, -20.0), (14.0, -22.0), (12.0, -27.0))]
+    st = RP.stats(small)
+    check('report plots: metres to one decimal when every error is under a kilometre (km to three once one is '
+          'over); the sample standard deviation, as RIVAL',
+          (RP.error_unit([30.0, 999.0]), RP.error_unit([30.0, 1001.0]),
+           RP.vectors_title('T', st, 'm'), round(st['std_dx_m'], 3), RP.degree_ticks(24.3, 26.6),
+           RP.degree_ticks(25.1, 25.9)),
+          ('m', 'km', 'T\nRMSE 23.2 m N / 12.1 m E', 2.0, [25.0, 26.0], [25.2, 25.4, 25.6, 25.8]))
+    rng = np.random.default_rng(2)
+
+    def plot(png, wide, truth, title):
+        n = 200
+        E = rng.uniform(300000, 700000 if wide else 340000, n)
+        N = rng.uniform(2800000, 2860000 if wide else 3000000, n)
+        p = [{'In_X': a, 'In_Y': b, 'DX_Err': -9000 + (a - 5e5) * 0.01, 'DY_Err': -12000.0} for a, b in zip(E, N)]
+        tr = pd.DataFrame({'E': E[:12], 'N': N[:12], 'dE': [q['DX_Err'] + 50 for q in p[:12]],
+                           'dN': [-11950.0] * 12}) if truth else None
+        ctx = {'title': title, 'crs': 'EPSG:32644', 'truth': tr, 'extent': None, 'background': None,
+               'manual': RP.stats([{'DX_Err': a, 'DY_Err': b} for a, b in zip(tr['dE'], tr['dN'])]) if truth else None}
+        RP.plot_vectors(p, png, 'x', RP.stats(p), ctx)
+        a = np.asarray(Image.open(png).convert('RGB')).astype(int)
+        magenta = int(((a[..., 0] > 225) & (a[..., 1] < 40) & (a[..., 2] > 225)).sum())
+        return a, magenta
+    long_title = 'G1A: MV Direction: Ascending DOP: 17-Dec-2026 Session: 261217045239 Strip: 5'
+    _, with_truth = plot(os.path.join(tmp, 'rival_style', 'w_vectors.png'), True, True, long_title)
+    _, without = plot(os.path.join(tmp, 'rival_style', 'n_vectors.png'), True, False, long_title)
+    a, _ = plot(os.path.join(tmp, 'rival_style', 't_vectors.png'), False, True, long_title)
+    top = a[: a.shape[0] // 20]                     # the title's band: dark text, none on the page's edges
+    dark = (top.sum(axis=2) < 200)
+    check('report plots: the manual points magenta (and nothing else is); a long title over a narrow scene kept '
+          'inside the figure',
+          (with_truth > 200, without, bool(dark.any()), bool(dark[:, :3].any() or dark[:, -3:].any())),
+          (True, 0, True, False))
+
+
 def truthcheck_files_check(tmp):
     """Point files from any tool (RIVAL CSV) against one truth file, scored
     alike: a file that follows the scene's changing error beats one with a
@@ -7266,6 +7346,7 @@ def main():
         test_worker_cache_safety(tmp)
         test_pair_cache_fast(tmp)
         truthcheck_files_check(tmp)
+        report_rival_style_check(tmp)
         cloudfilter_share_check(tmp)
         rival_read_retry_check(tmp)
         test_rival_parity(a.rival)
