@@ -363,8 +363,14 @@ class RunWindow(QtWidgets.QMainWindow):
             b.setVisible(False)
         self.btn_q_run = QtWidgets.QPushButton('Run the queue')
         self.btn_q_run.setToolTip('Start the queued runs one after another (Stop pauses the queue)')
+        self.btn_q_pack = QtWidgets.QPushButton('Pack for server…')
+        self.btn_q_pack.setToolTip('Pack the queued runs for the GPU server instead of running them here: the Pack '
+                                   'dialog once (folders, GPU, detectors; remembered with the full window\'s), then '
+                                   'each run into its own subfolder, one after another; they leave the queue. Tiers: '
+                                   'the chosen preset; auto: its largest step (the server runs it whole)')
         for wq in (QtWidgets.QLabel('Queue:'), self.queue_what, self.btn_q_add, self.btn_q_up, self.btn_q_down,
-                   self.btn_q_remove, self.btn_q_load, self.btn_q_save, self.btn_q_cancel, self.btn_q_run):
+                   self.btn_q_remove, self.btn_q_load, self.btn_q_save, self.btn_q_cancel, self.btn_q_run,
+                   self.btn_q_pack):
             hq.addWidget(wq)
         hq.addStretch(1)
         v.addLayout(hq)
@@ -379,7 +385,9 @@ class RunWindow(QtWidgets.QMainWindow):
         self.btn_q_cancel.clicked.connect(self.queue_cancel_edit)
         self._q_edit = None                    # the queued entry being edited
         self.btn_q_run.clicked.connect(self.queue_start)
+        self.btn_q_pack.clicked.connect(lambda *_: self.pack_queue())
         self._wq, self._q_running = [], False
+        self._packs = []                        # queued runs being packed for the server, one after another
         self.bar = QtWidgets.QProgressBar()
         self.stage = QtWidgets.QLabel('')
         v.addWidget(self.bar)
@@ -702,6 +710,9 @@ class RunWindow(QtWidgets.QMainWindow):
     def stop(self):
         self._pending = []                       # Stop ends the preset sequence too
         self._auto = None
+        if self._packs:
+            self.log.appendPlainText(f'--- pack: stopped; {len(self._packs)} pack(s) not made')
+            self._packs = []
         if self._q_running:
             self._q_running = False
             self.log.appendPlainText(f'--- queue paused ({len(self._wq)} queued): Run the queue to go on')
@@ -743,6 +754,15 @@ class RunWindow(QtWidgets.QMainWindow):
         self.btn_check.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self.btn_truth.setEnabled(True)
+        self.btn_q_pack.setEnabled(True)
+        if kind == 'pack':
+            dest = getattr(self, '_current', ('', ''))[1]
+            self.log.appendPlainText(f'--- packed: {dest}' if code == 0 else f'--- pack ended with code {code}: {dest}')
+            if self._packs:
+                QtCore.QTimer.singleShot(0, self._pack_next)
+            else:
+                self.stage.setText('packed: the curl requests are in each pack folder (see the log)')
+            return
         if kind == 'truthcheck':
             png = os.path.join(getattr(self, '_current', ('', ''))[1] or self.output.text(), 'TRUTH_CHECK.png')
             self.stage.setText('compared with the truth: TRUTH_CHECK.png and each run\'s TRUTH_RANKING.csv, REPORT/'
@@ -987,6 +1007,90 @@ class RunWindow(QtWidgets.QMainWindow):
             self.log.appendPlainText('--- queue: that run did not start (see above); next')
             self._q_skipped = getattr(self, '_q_skipped', []) + [e['fields'].get('input', '')]
             QtCore.QTimer.singleShot(0, self.queue_next)
+
+    def queued_jobs(self) -> list:
+        """[(entry, job, note)] of the queued runs as single jobs the server can run: Run as set; tiers the
+        chosen preset (it holds the tiers below it); auto its largest step (the server runs it whole, no
+        ladder). A run that cannot be made (a setting missing) is left out, said in the log."""
+        keep, out = self.fields(), []
+        try:
+            for e in self._wq:
+                self.set_fields(e['fields'])
+                what = queue_what(e['what'])
+                try:
+                    if what == 'Run auto':
+                        n, k = self.auto_steps()[-1]
+                        out.append((e, self.job('medium', '', (n, k)), f'auto: its largest step, top {n}, {k} agreeing'))
+                    elif what in ('Run all 3 tiers', 'Run tiers up to the preset'):
+                        m = P.RUN_MODES[-1] if what == 'Run all 3 tiers' else self.tiers_up_to()[-1]
+                        out.append((e, self.job(m), f'tiers: the {m} preset (it holds the tiers below it)'))
+                    else:
+                        out.append((e, self.job(), ''))
+                except ValueError as ex:
+                    self.log.appendPlainText(f"--- pack: {os.path.basename(e['fields'].get('input', ''))} left in the "
+                                             f"queue: {ex}")
+        finally:
+            self.set_fields(keep)
+        return out
+
+    def pack_queue(self, run: bool = True):
+        """Pack the queued runs for the GPU server instead of running them here: the full window's Pack dialog
+        once (its folders and GPU remembered with that window's), then each run's job into its own subfolder of
+        the pack folder, one after another; the packed runs leave the queue. run=False: the dialog returned
+        unshown (tests)."""
+        if self.proc is not None:
+            self.warn('Something is running: pack when it is done.')
+            return None
+        jobs = self.queued_jobs()
+        if not jobs:
+            QtWidgets.QMessageBox.information(self, 'Pack for server', 'No queued run to pack: Add to queue first.')
+            return None
+        import DPQED_automatch as G             # the Pack dialog and its settings, shared with the full window
+        from automatch_job import DEFAULT_JOB
+        st = getattr(self, 'pack_settings', None) or QtCore.QSettings('DPQED', 'AutoMatch')
+        dlg = G.PackDialog(st, dict(DEFAULT_JOB, **jobs[0][1]), self)
+        dlg.for_queue(len(jobs))
+        dlg.accepted.connect(lambda: self._pack_queue_accept(dlg, jobs, G))
+        if run:
+            dlg.exec() if hasattr(dlg, 'exec') else dlg.exec_()
+        return dlg
+
+    def _pack_queue_accept(self, dlg, jobs, G):
+        args, _ = dlg.args()
+        items = G.pack_items([(os.path.basename(e['fields'].get('input', '')), j) for e, j, _ in jobs], args,
+                             dlg.local.text(), dlg.truth_folder.text().strip())
+        for (e, _, note), it in zip(jobs, items):
+            if note:
+                it['label'] += f'  ({note})'
+        moved = [e for e, _, _ in jobs]
+        self._wq = [e for e in self._wq if not any(e is m for m in moved)]
+        self._queue_show()
+        self._packs = list(items)
+        self.log.appendPlainText(f'--- pack: {len(items)} queued run(s), each into its own folder under '
+                                 f'{dlg.local.text()}')
+        self._pack_next()
+
+    def _pack_next(self):
+        """The next pack of the queue's runs (pack_queue), when nothing runs."""
+        if self.proc is not None or not self._packs:
+            return
+        import tempfile
+        it = self._packs.pop(0)
+        fd, path = tempfile.mkstemp(prefix='automatch_pack_', suffix='.json')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(it['job'], f, indent=2)
+        self.log.appendPlainText(f"--- pack: {it['label']} ({len(self._packs)} more)")
+        self._kind, self._buf, self._current = 'pack', '', ('', it['dest'])
+        self.bar.setRange(0, 0)
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.ProcessChannelMode.MergedChannels if QT_API != 'PyQt5'
+                                        else QtCore.QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.read)
+        self.proc.finished.connect(self.finished)
+        for b in (self.btn_run, self.btn_all, self.btn_auto, self.btn_check, self.btn_truth, self.btn_q_pack):
+            b.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        self.proc.start(sys.executable, ['-u', JOB_SCRIPT, 'pack', path] + it['args'])
 
     def open_output(self):
         if os.path.isdir(self.output.text()):

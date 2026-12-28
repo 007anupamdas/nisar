@@ -750,6 +750,48 @@ class ParamDialog(QtWidgets.QDialog):
 # ─────────────────────────────────────────────────────────────────────────────
 # main window
 # ─────────────────────────────────────────────────────────────────────────────
+def scene_folder_name(job) -> str:
+    """A pack subfolder's name for a job: its input's product name (the file's stem, or its folder's when the
+    file name is generic, e.g. BAND4.tif), with the characters a folder name cannot hold replaced."""
+    p = str(job.get('input_path') or '').rstrip('/\\')
+    stem = os.path.splitext(os.path.basename(p))[0]
+    parent = os.path.basename(os.path.dirname(p))
+    name = parent if (len(stem) < 8 or re.match(r'(?i)^band\d*$', stem)) and parent else stem
+    return re.sub(r'[^A-Za-z0-9._-]+', '_', name or 'scene')
+
+
+def pack_items(jobs, args, dest: str, truth_folder: str = '', taken=()) -> list:
+    """Queued jobs [(label, job)] as packs: each into its own subfolder of the pack folder dest (its
+    scene_folder_name; _2, _3 ... when two share one), the server path alike; the Pack dialog's other settings
+    (weights, code, GPU memory, cache, detectors when the dialog sets them, list only) for all, each job keeping
+    its own detectors, matchers and windows otherwise; the truth folder for a job that names no truth file.
+    taken: subfolders already used (the pack queue's). Returns pack-queue entries."""
+    a = list(args)
+    server = a[a.index('--server-dir') + 1] if '--server-dir' in a else ''
+    base, i = [], 0
+    while i < len(a):
+        if a[i] in ('--to', '--server-dir', '--truth-folder'):
+            i += 2
+            continue
+        base.append(a[i])
+        i += 1
+    used = {os.path.normcase(os.path.normpath(t)) for t in taken}
+    out = []
+    for label, job in jobs:
+        name = scene_folder_name(job)
+        k, nm = 1, name
+        while os.path.normcase(os.path.normpath(os.path.join(dest, nm))) in used:
+            k += 1
+            nm = f'{name}_{k}'
+        d = os.path.join(dest, nm)
+        used.add(os.path.normcase(os.path.normpath(d)))
+        ia = ['--to', d, '--server-dir', server.rstrip('/') + '/' + nm] + base
+        if truth_folder and not job.get('truth_csv'):
+            ia += ['--truth-folder', truth_folder]
+        out.append({'args': ia, 'job': job, 'dest': d, 'dry': '--dry-run' in base, 'label': f'{label} -> {d}'})
+    return out
+
+
 class PackDialog(QtWidgets.QDialog):
     """Settings for packing the current job for the GPU server. Folders that
     stay the same (server weights, code path, drive mapping, GPU request) are
@@ -896,6 +938,17 @@ class PackDialog(QtWidgets.QDialog):
     def _queue_accept(self):
         self.queued = True
         self._accept()
+
+    def for_queue(self, n: int):
+        """The dialog packing n queued runs at once: each into its own subfolder of 'Copy to', each with its
+        own detectors unless chosen here; no 'Add to pack queue'."""
+        self.setWindowTitle(f'Pack the {n} queued run(s) for the GPU server')
+        self.btn_queue.setVisible(False)
+        self.use_window.setText("each queued run's own detectors")
+        self.use_window.setEnabled(True)
+        self.local.edit.setToolTip('The folder on the share the packs go to: each queued run in its own subfolder '
+                                   '(its scene\'s name)')
+        self.windows_info.setText("each queued run's own window sizes and keypoints")
 
     def apply_args(self, args):
         """Fill the dialog from a queued pack's arguments (Edit in the pack queue)."""
@@ -3381,6 +3434,12 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             b = QtWidgets.QPushButton(label)
             b.clicked.connect(slot)
             row.addWidget(b)
+        self.btn_queue_pack = QtWidgets.QPushButton('Pack these for the server…')
+        self.btn_queue_pack.setToolTip('The queued runs packed for the GPU server instead of run here: the Pack '
+                                       'dialog once (folders, GPU, detectors), then each run into its own subfolder '
+                                       'through the pack queue; they leave this queue')
+        self.btn_queue_pack.clicked.connect(lambda *_: self.pack_run_queue())
+        row.addWidget(self.btn_queue_pack)
         self.btn_queue_back = QtWidgets.QPushButton('Save to queue')
         self.btn_queue_back.setToolTip('Put the run being edited back in the queue with the settings as they are now')
         self.btn_queue_back.clicked.connect(self.queue_run)
@@ -4469,6 +4528,41 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self._pack_queue_changed()
         self.lbl_status.setText(f'Pack queued ({len(self._pack_queue)} in the pack queue): Run the pack queue to '
                                 'start')
+
+    def pack_run_queue(self, run: bool = True):
+        """The queued runs packed for the GPU server instead of run here: the Pack dialog once, then each
+        queued run's job into its own subfolder of the pack folder, through the pack queue (started); the runs
+        leave the run queue. run=False: the dialog returned unshown (tests)."""
+        jobs = []
+        for e in list(self._run_queue):
+            try:
+                with open(e['path'], encoding='utf-8') as f:
+                    jobs.append((e, json.load(f)))
+            except (OSError, ValueError) as ex:
+                self.log.appendPlainText(f"--- pack the queue: {e.get('path')} not read ({ex}); left in the queue")
+        if not jobs:
+            QtWidgets.QMessageBox.information(self, 'Pack the queue', 'No queued run to pack: Queue run first.')
+            return None
+        dlg = PackDialog(self.settings, dict(DEFAULT_JOB, **jobs[0][1]), self)
+        dlg.for_queue(len(jobs))
+        dlg.accepted.connect(lambda: self._pack_run_queue_accept(dlg, jobs))
+        if run:
+            dlg.exec() if hasattr(dlg, 'exec') else dlg.exec_()
+        return dlg
+
+    def _pack_run_queue_accept(self, dlg, jobs):
+        args, _ = dlg.args()
+        items = pack_items([(e.get('name') or os.path.basename(str(j.get('input_path') or '')), j) for e, j in jobs],
+                           args, dlg.local.text(), dlg.truth_folder.text().strip(),
+                           taken=[x['dest'] for x in self._pack_queue])
+        self._pack_queue.extend(items)
+        moved = [e for e, _ in jobs]
+        self._run_queue = [e for e in self._run_queue if not any(e is m for m in moved)]
+        self._queue_changed()
+        self._pack_queue_changed()
+        self.log.appendPlainText(f'--- pack the queue: {len(items)} queued run(s) into the pack queue, each in its '
+                                 f'own folder under {dlg.local.text()}')
+        self._pack_queue_start()
 
     def _pack_queue_changed(self):
         self.pack_queue_list.clear()

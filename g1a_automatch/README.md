@@ -401,6 +401,22 @@ another. Stop pauses it; the queue is kept between sessions.
   settings, and puts it back in its place.
 - **Up** / **Down** reorder, **Remove** takes it out.
 
+**Queued runs packed for the server.** Runs already queued to run here can go
+to the server instead, all at once. In the full window, **Pack these for the
+server…** (beside *Queued runs*); in the run window, **Pack for server…** (in
+the queue row). The Pack dialog opens once (folder on the share, weights,
+code path, GPU memory, detectors, truth folder; the run window shares the full
+window's remembered settings). Each queued run then goes into its own
+subfolder of *Copy to*, named after its scene (`_2`, `_3` for one scene queued
+again), with the server path alike. Each keeps its own detectors, matchers and
+windows unless the dialog sets them, and the truth folder only serves a run
+that names no truth file. The packed runs leave the run queue. In the full
+window they go through the pack queue; the run window packs them one after
+another itself (Stop stops). A queued *Run tiers* is packed as its chosen
+preset, which holds the tiers below it. A queued *Run auto* is packed as its
+largest step (top N up to its limit), since the server runs one job and has
+no ladder to climb.
+
 **Windows on water are not matched.** A window that is 90 % or more
 featureless by the same mask (open sea, a large lake, uniform ground) is skipped
 before matching (`interior_skip_share`, 0.9; 0: off; *skip windows ≥* in the

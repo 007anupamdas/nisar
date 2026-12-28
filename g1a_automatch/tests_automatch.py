@@ -2120,6 +2120,33 @@ def test_gui_run(tmp):
           (lab8, steps8, name8, job8['cross_top_n'] <= 8, job8['cross_min_agree'], f8['auto_max'], restored),
           ('Run auto (top 3 → 5 → 8)', [(3, 2), (5, 3), (8, 5)], 'auto_top8_agree5', True,
            min(5, job8['cross_top_n']), 8, (5, 'Run auto (top 3 → 5)')))
+    fq = w.fields()
+    saved_wq = list(w._wq)
+    w._wq = [{'what': 'Run', 'fields': dict(fq, output=os.path.join(tmp, 'pq_a'))},
+             {'what': 'Run auto', 'fields': dict(fq, output=os.path.join(tmp, 'pq_b'), auto_max=8)},
+             {'what': 'Run all 3 tiers', 'fields': dict(fq, output=os.path.join(tmp, 'pq_c'))}]
+    w.pack_settings = G.QtCore.QSettings(os.path.join(tmp, 'pack_settings.ini'), G.QtCore.QSettings.Format.IniFormat
+                                         if hasattr(G.QtCore.QSettings, 'Format') else G.QtCore.QSettings.IniFormat)
+    went = []
+    orig_next = w._pack_next
+    w._pack_next = lambda: went.append(list(w._packs))
+    try:
+        pdl = w.pack_queue(run=False)
+        pdl.local.setText('V:\\ICIGDev\\GPUPOC\\input\\dqe\\g1a\\setR')
+        pdl._accept()
+    finally:
+        w._pack_next = orig_next
+    packs = went[0] if went else []
+    check('run window: the queue packed for the server (Pack for server…): each run into its own subfolder (_2, _3 '
+          'for one scene queued thrice), Run as set, auto its largest step (up to its limit), tiers the chosen '
+          'preset; they leave the queue',
+          ([p_['dest'].replace('\\', '/').rsplit('/', 1)[-1] for p_ in packs],
+           ['auto: its largest step, top 8' in p_['label'] for p_ in packs], 'the medium preset' in packs[2]['label'],
+           len(w._wq), fq == w.fields()),
+          (['G1A_SYNTH_L1', 'G1A_SYNTH_L1_2', 'G1A_SYNTH_L1_3'], [False, True, False], True, 0, True))
+    w._packs, w._wq = [], saved_wq
+    w._queue_show()
+    pdl.close()
     check('run window: no slow tier; the tiers run up to the chosen preset (medium: all three); queued as their own '
           'items',
           ([w.mode.itemText(i) for i in range(w.mode.count())], tiers_med, lab_med, lab_fast,
@@ -2947,6 +2974,40 @@ def test_gui_dialog():
               ([d.replace('\\', '/').rsplit('/', 1)[-1] for d in started], w._pack_queue, w._pack_queue_on,
                json.loads(w.settings.value('pack_queue'))),
               (['set10', 'set11'], [], False, []))
+        qdir = tempfile.mkdtemp()
+        saved_rq = list(w._run_queue)
+        w._run_queue = []
+        for k_, (inp_, truth_) in enumerate((('/d/G1A_MV_G_17DEC2026_A/BAND4.tif', ''),
+                                             ('/d/G1A_MV_scene_B_long.tif', '/t/pts_band4.csv'))):
+            jq_ = dict(w.get_job(), input_path=inp_, truth_csv=truth_, output_dir=f'/o/run{k_}')
+            pth = os.path.join(qdir, f'job{k_}.json')
+            json.dump(jq_, open(pth, 'w'))
+            w._run_queue.append({'path': pth, 'output': f'/o/run{k_}', 'name': os.path.basename(inp_), 'not_before': ''})
+        started = []
+        orig_item = w._start_pack_item
+        w._start_pack_item = lambda args, job, dest, dry: started.append((dest, args)) or True
+        try:
+            pr = w.pack_run_queue(run=False)
+            pr.local.setText('V:\\ICIGDev\\GPUPOC\\input\\dqe\\g1a\\setQ')
+            pr.truth_folder.setText('/t/truths')
+            pr._accept()
+            w._pack_next()                        # as _finished does after the first
+            w._pack_next()
+        finally:
+            w._start_pack_item = orig_item
+            w._run_queue = saved_rq
+            w._queue_changed()
+        names_ = [d.replace('\\', '/').rsplit('/', 1)[-1] for d, _ in started]
+        a0, a1 = started[0][1], started[1][1]
+        check('gui: the queued runs packed for the server (Pack these for the server…): the Pack dialog once, each '
+              'run into its own subfolder named after its scene, the server path alike, the truth folder only for '
+              'the run without a truth file; they leave the run queue',
+              (names_, a0[a0.index('--server-dir') + 1], '--truth-folder' in a0, '--truth-folder' in a1,
+               pr.windowTitle(), w._pack_queue),
+              (['G1A_MV_G_17DEC2026_A', 'G1A_MV_scene_B_long'],
+               '/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/setQ/G1A_MV_G_17DEC2026_A', True, False,
+               'Pack the 2 queued run(s) for the GPU server', []))
+        pr.close()
         fd_ = G.FilterDialog(w.settings, w)
         fd_.folder.setText(tempfile.gettempdir())
         fd_.cell_px.setText('64')
