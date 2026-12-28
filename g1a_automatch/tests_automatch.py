@@ -2784,6 +2784,27 @@ def test_gui_dialog():
               ('/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/set9',
                '/maintenance/ICIGDev/GPUPOC/input/dqe/imw_runtime/imw_cache', '40000', False, True, True))
         pd_.close()
+        w.settings.setValue('pack/base', 'V:\\ICIGDev\\GPUPOC\\input\\dqe\\g1a')
+        pn_ = G.PackDialog(w.settings, dict(w.get_job(), input_path='V:/req/269468481121/input/G1A_MV_a.tif'), w)
+        named = (pn_.local.text(), pn_.server.text())
+        pn_._accept()
+        base_after = w.settings.value('pack/base')
+        pn_.close()
+        pq_ = G.PackDialog(w.settings, dict(w.get_job(), input_path='D:/data/G1A_MV_G_17DEC2026_A/BAND4.tif'), w)
+        prod_named = pq_.local.text()
+        pq_.for_queue(2)
+        queue_base = pq_.local.text()
+        pq_.close()
+        check('gui pack: the pack folder named after the input -- its request ID, else its product (the folder of a '
+              'generic BAND4.tif) -- under the folder packs go under (remembered), the server path alike; packing '
+              'the queue starts from that folder, each run its own subfolder',
+              (named, base_after, prod_named.replace('\\', '/'), queue_base.replace('\\', '/'),
+               [G.pack_folder_name(x) for x in ('/maintenance/x/g1a/268697011/input/G1A_HS_y.tif',
+                                                'D:/work2026/G1A_MV_scene_B_long.tif', '/s/g1a/1707/input/G1A_MV_c.tif')]),
+              ((os.path.join('V:\\ICIGDev\\GPUPOC\\input\\dqe\\g1a', '269468481121'),
+                '/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/269468481121'),
+               'V:\\ICIGDev\\GPUPOC\\input\\dqe\\g1a', 'V:/ICIGDev/GPUPOC/input/dqe/g1a/G1A_MV_G_17DEC2026_A',
+               'V:/ICIGDev/GPUPOC/input/dqe/g1a', ['268697011', 'G1A_MV_scene_B_long', 'G1A_MV_c']))
         w._pack_queue = []
         w._pack_queue_changed()
         for set_ in ('set10', 'set11'):

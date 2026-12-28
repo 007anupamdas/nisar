@@ -760,9 +760,20 @@ def scene_folder_name(job) -> str:
     return re.sub(r'[^A-Za-z0-9._-]+', '_', name or 'scene')
 
 
+def pack_folder_name(input_path: str) -> str:
+    """A pack folder's name from its input, as the server's input folders are named (…/g1a/<request ID>):
+    the request ID among the input's three nearest folders (all digits, 6 or more:
+    …/269468481121/input/scene.tif), else the product (scene_folder_name: the file's name, or its folder's
+    when the file name is generic, e.g. BAND4.tif)."""
+    p = str(input_path or '').replace('\\', '/').rstrip('/')
+    ids = [x for x in p.split('/')[-4:-1][::-1] if re.fullmatch(r'\d{6,}', x)]     # nearest first
+    return ids[0] if ids else scene_folder_name({'input_path': input_path})
+
+
 def pack_items(jobs, args, dest: str, truth_folder: str = '', taken=()) -> list:
     """Queued jobs [(label, job)] as packs: each into its own subfolder of the pack folder dest (its
-    scene_folder_name; _2, _3 ... when two share one), the server path alike; the Pack dialog's other settings
+    pack_folder_name: the request ID, else the product; _2, _3 ... when two share one), the server path
+    alike; the Pack dialog's other settings
     (weights, code, GPU memory, cache, detectors when the dialog sets them, list only) for all, each job keeping
     its own detectors, matchers and windows otherwise; the truth folder for a job that names no truth file.
     taken: subfolders already used (the pack queue's). Returns pack-queue entries."""
@@ -778,7 +789,7 @@ def pack_items(jobs, args, dest: str, truth_folder: str = '', taken=()) -> list:
     used = {os.path.normcase(os.path.normpath(t)) for t in taken}
     out = []
     for label, job in jobs:
-        name = scene_folder_name(job)
+        name = pack_folder_name(job.get('input_path') or '')
         k, nm = 1, name
         while os.path.normcase(os.path.normpath(os.path.join(dest, nm))) in used:
             k += 1
@@ -818,10 +829,17 @@ class PackDialog(QtWidgets.QDialog):
             'server paths into a folder the server can read, and writes the curl requests.'))
         f = QtWidgets.QFormLayout()
         self.local = PathRow('dir')
-        self.local.setText(get('pack/local'))
-        self.local.edit.setPlaceholderText(r'V:\ICIGDev\GPUPOC\input\dqe\g1a\<set>')
+        # the folder packs go under (remembered), and the pack's own folder named after the input: its
+        # request ID, else its product (pack_folder_name)
+        last = str(get('pack/local') or '').rstrip('\\/')
+        self.base = str(settings.value('pack/base', '') or '') or (os.path.dirname(last) if last else '')
+        self.auto_name = pack_folder_name(job.get('input_path') or '')
+        self.local.setText(os.path.join(self.base, self.auto_name) if self.base and self.auto_name else last)
+        self.queue_mode = False
+        self.local.edit.setPlaceholderText(r'V:\ICIGDev\GPUPOC\input\dqe\g1a\<request ID>')
         self.local.edit.setToolTip('Where to copy the scene: a folder on a drive the GPU server also sees '
-                                   '(V: here is /maintenance/ there). One folder per scene / test set.')
+                                   '(V: here is /maintenance/ there), named after the input: its request ID, else '
+                                   'its product (the folder packs go under is remembered).')
         f.addRow('Copy to (folder on V:)', self.local)
         self.server = QtWidgets.QLineEdit(get('pack/server'))
         self.server.setPlaceholderText('/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/<set>')
@@ -934,6 +952,8 @@ class PackDialog(QtWidgets.QDialog):
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         self.local.edit.textChanged.connect(self._suggest_server)
+        if self.base and self.auto_name:
+            self._suggest_server(self.local.text())     # the server path for the folder named after the input
 
     def _queue_accept(self):
         self.queued = True
@@ -943,11 +963,14 @@ class PackDialog(QtWidgets.QDialog):
         """The dialog packing n queued runs at once: each into its own subfolder of 'Copy to', each with its
         own detectors unless chosen here; no 'Add to pack queue'."""
         self.setWindowTitle(f'Pack the {n} queued run(s) for the GPU server')
+        self.queue_mode = True
+        if self.base:                                   # the folder the packs go under; each its own subfolder
+            self.local.setText(self.base)
         self.btn_queue.setVisible(False)
         self.use_window.setText("each queued run's own detectors")
         self.use_window.setEnabled(True)
-        self.local.edit.setToolTip('The folder on the share the packs go to: each queued run in its own subfolder '
-                                   '(its scene\'s name)')
+        self.local.edit.setToolTip('The folder on the share the packs go under: each queued run in its own '
+                                   'subfolder named after its input (its request ID, else its product)')
         self.windows_info.setText("each queued run's own window sizes and keypoints")
 
     def apply_args(self, args):
@@ -1041,6 +1064,8 @@ class PackDialog(QtWidgets.QDialog):
         except ValueError as e:
             QtWidgets.QMessageBox.warning(self, 'Pack', str(e))
             return
+        here = self.local.text().rstrip('\\/')
+        self.settings.setValue('pack/base', here if self.queue_mode else os.path.dirname(here))
         for key, val in (('pack/local', self.local.text()), ('pack/server', self.server.text().strip()),
                          ('pack/share_local', self.share_local.text()), ('pack/share_server', self.share_server.text()),
                          ('pack/weights', self.weights.text().strip()), ('pack/cache', self.cache.text().strip()),

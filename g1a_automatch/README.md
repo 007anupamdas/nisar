@@ -401,14 +401,23 @@ another. Stop pauses it; the queue is kept between sessions.
   settings, and puts it back in its place.
 - **Up** / **Down** reorder, **Remove** takes it out.
 
+**Pack folder named after the input.** *Copy to* fills itself: the folder the
+packs go under (remembered from the last pack) and a folder named after the
+input. That name is its request ID when one of its three nearest folders is
+all digits, 6 or more (`…\269468481121\input\scene.tif` -> `…\g1a\269468481121`).
+Otherwise it is the product: the file's name, or its folder's when the file
+name is generic (`BAND4.tif`). The server path follows from the share
+mapping. Change it before packing if it should go elsewhere.
+
 **Queued runs packed for the server.** Runs already queued to run here can go
 to the server instead, all at once. In the full window, **Pack these for the
 server…** (beside *Queued runs*); in the run window, **Pack for server…** (in
 the queue row). The Pack dialog opens once (folder on the share, weights,
 code path, GPU memory, detectors, truth folder; the run window shares the full
-window's remembered settings). Each queued run then goes into its own
-subfolder of *Copy to*, named after its scene (`_2`, `_3` for one scene queued
-again), with the server path alike. Each keeps its own detectors, matchers and
+window's remembered settings), *Copy to* at the folder the packs go under.
+Each queued run then goes into its own subfolder of it, named after its input
+as above (`_2`, `_3` for one input queued again), with the server path
+alike. Each keeps its own detectors, matchers and
 windows unless the dialog sets them, and the truth folder only serves a run
 that names no truth file. The packed runs leave the run queue. In the full
 window they go through the pack queue; the run window packs them one after
