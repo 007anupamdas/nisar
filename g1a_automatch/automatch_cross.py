@@ -1053,28 +1053,54 @@ def _by_share(server_path: str) -> str:
     return os.path.join(loc, *[x for x in sp[len(srv_n):].split('/') if x])
 
 
-def job_truth_csv(job_dir: str) -> str:
-    """The ground-truth CSV the job was run with (truth_csv in its
-    job_used.json), as this machine sees it; '' when it has none or the file
-    cannot be reached from here."""
+TRUTH_FOLDER = ''      # a folder of truth files here: a job whose own truth file is gone (or that names none)
+                       # takes its own from it, by its input's name or request ID (automatch_truthcheck.TruthFolder)
+_TRUTH_SAID: Dict[str, str] = {}
+
+
+def job_truth_source(job_dir: str) -> Tuple[str, str]:
+    """(the job's ground-truth CSV as this machine sees it, where it came
+    from): 'job' -- the truth_csv its job_used.json names; 'folder' -- that
+    one gone or none named, its own in TRUTH_FOLDER (by its input's file
+    name, or a folder of it such as the request ID; its band first);
+    ('', '') when there is none here."""
     import json
     p = os.path.join(job_dir, 'job_used.json')
     if not os.path.exists(p):
-        return ''
+        return '', ''
     try:
         with open(p, encoding='utf-8') as f:
             job = json.load(f)
     except (OSError, ValueError):
-        return ''
+        return '', ''
     t = job.get('truth_csv') or ''
-    if not t:
-        return ''
-    for loc in (local_path(t, job_dir, job.get('output_dir') or ''), _by_share(t)):
+    for loc in ((local_path(t, job_dir, job.get('output_dir') or ''), _by_share(t)) if t else ()):
         if loc and os.path.exists(loc):
-            return loc
-    print(f'[Cross] {os.path.basename(job_dir)}: its ground truth {t} is not reachable from here '
-          f'(set the share mapping, e.g. V:\\ = /maintenance/)')
-    return ''
+            return loc, 'job'
+    name, found = os.path.basename(os.path.normpath(job_dir)), ''
+    if TRUTH_FOLDER:
+        try:
+            import automatch_bench as B
+            import automatch_truthcheck as TC
+            found = TC.find_truth(TRUTH_FOLDER, job.get('input_path') or '', [B._band_run(job_dir, job)],
+                                  also=(job.get('output_dir') or '', job_dir))
+        except Exception as e:
+            print(f'[Cross] {name}: truth folder {TRUTH_FOLDER} not searched ({type(e).__name__}: {e})')
+    why = (f'its ground truth {t} is not reachable from here' if t else 'its job names no ground truth')
+    msg = (f'{why}; {found} from the truth folder' if found else
+           f'{why} (set the share mapping, e.g. V:\\ = /maintenance/' + (', or --truth-folder' if not TRUTH_FOLDER
+                                                                        else f'; none for it in {TRUTH_FOLDER}') + ')')
+    if (t or TRUTH_FOLDER) and _TRUTH_SAID.get(os.path.abspath(job_dir)) != msg:     # said once per job
+        _TRUTH_SAID[os.path.abspath(job_dir)] = msg
+        print(f'[Cross] {name}: {msg}')
+    return (found, 'folder') if found else ('', '')
+
+
+def job_truth_csv(job_dir: str) -> str:
+    """The ground-truth CSV of a job as this machine sees it: the one its
+    job_used.json names, else (gone, or none named) its own in TRUTH_FOLDER;
+    '' when there is none here (job_truth_source)."""
+    return job_truth_source(job_dir)[0]
 
 
 SETTINGS_FILE = 'CROSS_SETTINGS.json'
@@ -1148,6 +1174,9 @@ def cross_job(d: str, job: str, top_n: int = 5, min_agree: int = 0, cell_km: flo
         want['rank_by'] = rank_by
     if agree_levels:
         want.update(agree_levels=sorted(int(v) for v in agree_levels), agree_top=agree_top)
+    found, src = ('', '') if truth_csv else job_truth_source(d)
+    if src == 'folder':                      # its own truth file gone: one from the truth folder scores it
+        want['truth_from_folder'] = found
     if not recompute and _reusable(d, 'matches', want, 'CROSS_SUMMARY.csv', ['TRUTH_RANKING.csv',
                                                                               'RUN_MANIFEST.csv']):
         for r in pd.read_csv(os.path.join(d, 'CROSS_SUMMARY.csv')).to_dict('records'):
@@ -1155,7 +1184,7 @@ def cross_job(d: str, job: str, top_n: int = 5, min_agree: int = 0, cell_km: flo
         print(f'[Cross] {job}: cross-check on the matches read back from CROSS_SUMMARY.csv (same settings)')
     elif _glob.glob(os.path.join(d, '**', 'filtered_*'), recursive=True):
         try:
-            tcsv = truth_csv or job_truth_csv(d)
+            tcsv = truth_csv or found
             print(f'[Cross] {job}: ground truth ' + (tcsv if tcsv else 'none found in its settings'))
             res = run(d, top_n, min_agree, cell_km, tol_m, tcsv, keep=keep, max_points=n_final, final_points=n_tiles,
                       cell_px=cell_px, rank_by=rank_by, agree_levels=agree_levels, agree_top=agree_top)
@@ -1256,6 +1285,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                                                          'RANSAC threshold, 3 px)')
     ap.add_argument('--truth', default='', help="ground-truth CSV, to score the result (default: each job's "
                                                  "own truth_csv, from its job_used.json)")
+    ap.add_argument('--truth-folder', default='', help="a folder of truth files here: a job whose own truth file is gone (or that names none) takes its own from it, by its input's file name or request ID, its band first")
     ap.add_argument('--batch', action='store_true',
                     help='output_dir holds many job output folders: cross-check each, results in CROSS_ALL.csv')
     ap.add_argument('--share-local', default='', help="where the server's share is mounted here, e.g. V:\\")
@@ -1271,8 +1301,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     if str(a.device).strip().lower() == 'cpu':
         os.environ['CUDA_VISIBLE_DEVICES'] = '-1'      # '' is read as "not set" by some torch builds
-    global SHARE
+    global SHARE, TRUTH_FOLDER
     SHARE = (a.share_local, a.share_server)
+    TRUTH_FOLDER = a.truth_folder
     if a.cell_km is None:
         a.cell_km = 25.0 if a.batch else _job_setting(a.output_dir, 'cross_cell_km', 25.0)
     extra_fp = list(a.final_points[1:]) if a.final_points else []

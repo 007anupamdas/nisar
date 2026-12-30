@@ -390,7 +390,18 @@ off goes on where it stopped; `--recompute` (*do jobs again*) redoes them,
 and so does a newer truth ranking or manifest in the job. `--no-report`
 (the *report* box unticked) skips REPORT/ (look vectors of every RIVAL
 file: slow for 100 jobs); a later run with it makes only the report. The
-log gives each job's time and how long the rest will take. `python
+log gives each job's time and how long the rest will take.
+
+Inputs deleted from the share take their truth files with them: with
+`--truth-folder <a folder here>` (the dialog's *Truth folder*; also for
+`cross`, `report`) a job whose own truth file is gone, or that names none,
+takes its own from that folder, found as truthcheck and Pack find them: by
+the input's file name or one of its folders (the request ID,
+`truth/<request ID>/pts_band5.csv`), its band first; a name that matches
+files in several folders is not used. The log says once per job where its
+truth came from. A job's own truth file comes first while it is there. The
+error frame of a deleted input (ground for lat/lon, grid for projected) is
+taken from the CRS its log names for it (`source_crs`). `python
 automatch_cross.py <job> --cell-px 64 128 --final-points 24` (or `<folder of
 jobs> --batch --jobs 1064-1080 --recompute`) redoes the same in the job folder
 itself.
@@ -549,7 +560,8 @@ which way the reference lies from the input: DX_Err / DY_Err in the CSVs, the
 shapefile and the means); an input in **lon/lat** (G1A _ort / _sys) measured
 **on the ground** (true east / north on WGS84, RIVAL's ground_offset), a
 projected one on its own grid (`error_frame` in RUN_MANIFEST.csv and the
-stats file); **CE90 the 90th percentile of the radial errors** (sorted, index
+stats file; for jobs from before that, the input image, or the CRS the log
+names for it when the image is gone); **CE90 the 90th percentile of the radial errors** (sorted, index
 floor(0.9 (n - 1))), the circular-normal formula (2.146 sigma) beside it as
 `ce90_nssda`: under a large common bias it overstates CE90 (215 points ~14.8
 km off: 15.6 km against 22.5 km). A CSV's DX_Err / DY_Err are taken as

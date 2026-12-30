@@ -825,6 +825,95 @@ def test_target(tmp):
           ('MV', '/c1', '/l8', '/l8', 'C3'))
 
 
+def deleted_truth_check(tmp):
+    """Inputs and their truth files deleted on the share: a job whose own truth
+    file is gone takes its own from a truth folder here (by its input's request
+    ID or file name, its band first; another product's file not taken), said
+    once per job; its own file first while it is there; Filter points scores
+    with it (--truth-folder); the error frame of a deleted input from the CRS
+    its log names (source_crs)."""
+    import contextlib
+    import io
+    import json
+    import pandas as pd
+    import automatch_cloudfilter as CF
+    import automatch_cross as X
+    import automatch_report as RP
+    import automatch_truth as T
+    root = os.path.join(tmp, 'truth_folder_jobs')
+    tf = os.path.join(tmp, 'truth_here')
+    for req, n in (('2610056461', 6), ('2610099999', 4)):
+        os.makedirs(os.path.join(tf, req), exist_ok=True)
+        for band in ('band4', 'band5'):
+            pd.DataFrame({'In_X': [1.0] * n, 'In_Y': [1.0] * n, 'Ref_X': [2.0] * n, 'Ref_Y': [2.0] * n}).to_csv(
+                os.path.join(tf, req, f'pts_{band}.csv'), index=False)
+    gone = os.path.join(tmp, 'deleted_input', 'truth.csv')            # deleted with the input
+    kept = os.path.join(tmp, 'own_truth.csv')
+    pd.DataFrame({'In_X': [1.0], 'In_Y': [1.0], 'Ref_X': [2.0], 'Ref_Y': [2.0]}).to_csv(kept, index=False)
+    dirs = {}
+    for n, truth, crs_line in ((931, gone, 'EPSG:4326'), (932, kept, 'PROJCS["WGS 84 / UTM zone 44N",GEOGCS["WGS 84",'
+                               'DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],'
+                               'UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],'
+                               'PARAMETER["central_meridian",81],PARAMETER["scale_factor",0.9996],'
+                               'PARAMETER["false_easting",500000],UNIT["metre",1]]')):
+        d = os.path.join(root, f'output{n}')
+        os.makedirs(d, exist_ok=True)
+        inp = f'/maintenance/ICIGDev/GPUPOC/input/dqe/g1a/2610056461/input/G1A_MV_G_17DEC2026_{n}_ort.tif'
+        with open(os.path.join(d, 'job_used.json'), 'w', encoding='utf-8') as f:
+            json.dump({'input_path': inp, 'truth_csv': truth, 'output_dir': d, 'channels': ['band5']}, f)
+        pd.DataFrame([{'channel': 'band5', 'detector': 'sift', 'working_crs': 'EPSG:32644'}]).to_csv(
+            os.path.join(d, 'RUN_MANIFEST.csv'), index=False)
+        pd.DataFrame([{'rank': 1, 'channel': 'band5', 'detector': 'sift', 'matcher': 'mnn', 'ransac': 'magsac2',
+                       'sweep': 'w1024', 'truth_rmse_m': 50.0, 'truth_reached': 5, 'truth_total': 6}]).to_csv(
+            os.path.join(d, 'TRUTH_RANKING.csv'), index=False)
+        with open(os.path.join(d, 'automatch.log'), 'w', encoding='utf-8') as f:
+            f.write(f'              kind: raster\n       working_crs: EPSG:32644\n        source_crs: {crs_line}\n'
+                    '[Job] done\n')
+        dirs[n] = d
+    saved = X.TRUTH_FOLDER
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            X.TRUTH_FOLDER = ''
+            none_here = X.job_truth_csv(dirs[931])
+            X.TRUTH_FOLDER = tf
+            got = X.job_truth_source(dirs[931])
+            X.job_truth_source(dirs[931])                  # asked again: not said again
+            own = X.job_truth_source(dirs[932])
+    finally:
+        X.TRUTH_FOLDER = saved
+    said = buf.getvalue()
+    check('truth folder: a job whose truth file was deleted takes its own from the folder (its request ID, its '
+          'band), said once; without the folder it has none and is told about --truth-folder; a job\'s own file '
+          'first while it is there',
+          (none_here, '--truth-folder' in said, os.path.relpath(got[0], tf).replace('\\', '/'), got[1],
+           said.count('from the truth folder'), own),
+          ('', True, '2610056461/pts_band5.csv', 'folder', 1, (kept, 'job')))
+    calls = []
+
+    def fake_run(job_dir, top_n, min_agree, cell_km, **kw):
+        calls.append((os.path.basename(job_dir), kw.get('truth_csv')))
+        return {}
+    orig = (X.run, RP.report, T.compare)
+    X.run, RP.report, T.compare = fake_run, (lambda *a, **k: None), (lambda *a, **k: {})
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            CF.main([root, '--jobs', '931', '--no-cloud', '--no-interior', '--top', '5', '--no-report',
+                     '--truth-folder', tf], kinds=('cloud', 'interior'))
+    finally:
+        X.run, RP.report, T.compare = orig
+        X.TRUTH_FOLDER = saved
+    with open(os.path.join(dirs[931], 'UNFILTERED', CF.FILTER_SETTINGS), encoding='utf-8') as f:
+        kept_settings = json.load(f)['filter']
+    check('truth folder: Filter points (--truth-folder) scores a job whose truth file was deleted with its own '
+          'from the folder, and remembers which (a later truth file there: done again)',
+          (calls, kept_settings['truth_csv'] == got[0],
+           pd.read_csv(os.path.join(dirs[931], 'UNFILTERED', 'UNFILTERED_SUMMARY.csv'))['truth'].tolist()),
+          ([('output931', got[0])], True, [True]))
+    check('error frame of a deleted input: from the CRS its log names (lat/lon: ground; projected: grid)',
+          (T._input_frame(dirs[931]), T._input_frame(dirs[932])), ('ground', 'grid'))
+
+
 def our_jobs_file_check(tmp):
     """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
     jobs share the output folder): the 96 jobs with ground truth above 1000,
@@ -3143,6 +3232,10 @@ def test_gui_dialog():
         check('gui: Filter points takes a file of job numbers (File… beside Jobs, e.g. log/OUR_JOBS.txt); a file '
               'that is not there is refused before anything runs',
               ('File…' in btns, missing_jobs), (True, (0, True)))
+        fn.truth_folder.setText(tempfile.gettempdir())
+        fnt = fn.args()
+        check('gui: Filter points takes a truth folder here, for jobs whose truth file was deleted with its input',
+              fnt[fnt.index('--truth-folder') + 1] if '--truth-folder' in fnt else '', tempfile.gettempdir())
         fn.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
@@ -7955,6 +8048,7 @@ def main():
         cross_batch_options_check(tmp)
         filter_resume_check(tmp)
         our_jobs_file_check(tmp)
+        deleted_truth_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

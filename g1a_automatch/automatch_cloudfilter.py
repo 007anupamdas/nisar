@@ -479,6 +479,7 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     ap.add_argument('--device', default='', help='cpu / cuda / cuda:N for a cloud model')
     ap.add_argument('--share-local', default='', help="where the server's share is mounted here, e.g. V:\\")
     ap.add_argument('--share-server', default='', help='the same share on the server, e.g. /maintenance/')
+    ap.add_argument('--truth-folder', default='', help="a folder of truth files here: a job whose own truth file is gone (or that names none) takes its own from it, by its input's file name or request ID, its band first")
     ap.add_argument('--top', type=int, default=5, help='cross-check: configurations compared (0: off)')
     ap.add_argument('--min-agree', type=int, default=3, help='cross-check: how many must agree')
     ap.add_argument('--cell-km', type=float, default=25.0)
@@ -511,6 +512,7 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     import automatch_cross as X
     import automatch_job as J
     X.SHARE = (a.share_local, a.share_server)
+    X.TRUTH_FOLDER = a.truth_folder
     over = {}
     if a.mv_bands:
         SENSOR_DEFAULTS['MV']['cloud_bands'] = [f'band{b}' for b in a.mv_bands]

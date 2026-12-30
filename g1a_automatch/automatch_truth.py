@@ -897,13 +897,14 @@ def consensus_settings(output_dir: str) -> Optional[Dict]:
             'model': job['consensus_model'], 'surface_degree': job['consensus_surface']}
 
 
-def crs_from_log(output_dir: str) -> Optional[str]:
-    """The working CRS a job's log names ('working_crs: <WKT or EPSG>')."""
+def crs_from_log(output_dir: str, key: str = 'working_crs') -> Optional[str]:
+    """The working CRS a job's log names ('working_crs: <WKT or EPSG>'); key
+    'source_crs': the input image's own."""
     import re
     head = log_head(output_dir)
     if not head:
         return None
-    for m in re.finditer(r'working_crs:\s*(\S.*)', head):
+    for m in re.finditer(rf'{re.escape(key)}:\s*(\S.*)', head):
         text = m.group(1).split('[GPU ')[0].strip()
         # a relayed line can run on into the next: keep the balanced WKT
         depth, end = 0, None
@@ -962,7 +963,8 @@ def error_frame_of(path: str) -> str:
 
 def _input_frame(job_dir: str) -> str:
     """'ground' / 'grid' from the job's input image (its CRS geographic or
-    projected); 'grid' when it cannot be opened here."""
+    projected); the image gone (deleted) or not reachable here, from the CRS
+    its log names for it (source_crs); else 'grid'."""
     try:
         with open(os.path.join(job_dir, 'job_used.json'), encoding='utf-8') as f:
             j = json.load(f)
@@ -987,6 +989,13 @@ def _input_frame(job_dir: str) -> str:
                     return 'grid' if src.crs.is_projected else 'ground'
         except Exception:
             continue
+    src_crs = crs_from_log(job_dir, 'source_crs')      # what the job saw when it ran
+    if src_crs:
+        try:
+            from pyproj import CRS
+            return 'grid' if CRS.from_user_input(src_crs).is_projected else 'ground'
+        except Exception:
+            pass
     return 'grid'
 
 

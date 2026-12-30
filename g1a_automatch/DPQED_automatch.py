@@ -1630,6 +1630,12 @@ class FilterDialog(QtWidgets.QDialog):
         row.addWidget(QtWidgets.QLabel('here  =  on the server'))
         row.addWidget(self.share_server)
         f.addRow('Share mapping', row)
+        self.truth_folder = PathRow('dir')
+        self.truth_folder.setText(settings.value('filter_truth_folder', '') or '')
+        self.truth_folder.setToolTip('A folder of truth files here: a job whose own truth file is gone (deleted) or '
+                                     'that names none takes its own from it, by its input\'s file name or request '
+                                     'ID, its band first')
+        f.addRow('Truth folder (optional)', self.truth_folder)
         self.cloud = QtWidgets.QCheckBox('cloud (the sensor\'s cloud method)')
         self.cloud.setChecked(True)
         self.interior = QtWidgets.QCheckBox('inside featureless areas (water, uniform blobs; their edges kept)')
@@ -1724,6 +1730,10 @@ class FilterDialog(QtWidgets.QDialog):
         except ValueError as e:
             QtWidgets.QMessageBox.warning(self, 'Filter', str(e))
             return
+        if self.truth_folder.text() and not os.path.isdir(self.truth_folder.text()):
+            QtWidgets.QMessageBox.warning(self, 'Filter', 'The truth folder does not exist (or leave it empty).')
+            return
+        self.settings.setValue('filter_truth_folder', self.truth_folder.text())
         self.settings.setValue('filter_folder', self.folder.text().strip())
         self.settings.setValue('filter_jobs', self.jobs.text().strip())
         try:
@@ -1785,6 +1795,8 @@ class FilterDialog(QtWidgets.QDialog):
             a.append('--no-interior')
         if self.share_local.text().strip() and self.share_server.text().strip():
             a += ['--share-local', self.share_local.text().strip(), '--share-server', self.share_server.text().strip()]
+        if self.truth_folder.text():
+            a += ['--truth-folder', self.truth_folder.text()]
         return a
 
 

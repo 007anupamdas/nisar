@@ -2583,6 +2583,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     rp.add_argument('--all', action='store_true', help='every RIVAL_*.csv, not only the FINAL ones')
     rp.add_argument('--truth', default='', help='the manual points to draw and compare with (default: the job\'s; '
                                                 'for a CSV, the job of its folder)')
+    rp.add_argument('--truth-folder', default='', help="a folder of truth files here: a job whose own truth file is gone (or that names none) takes its own from it, by its input's file name or request ID, its band first")
     fin = sub.add_parser('finish', help='a finished or crashed job folder (also a server one, through the share '
                                         'mapping): rerun the detectors it skipped, reuse the rest, and redo the '
                                         'truth comparison, the cross-check and the RIVAL files')
@@ -2644,6 +2645,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == 'report':
         import automatch_report as RP
         a = ap.parse_args(argv)
+        if a.truth_folder:
+            import automatch_cross as X
+            X.TRUTH_FOLDER = a.truth_folder
         return 0 if RP.report(a.job_dir, a.all, truth_csv=a.truth) else 1
     if argv and argv[0] == 'finish':
         a = ap.parse_args(argv)
