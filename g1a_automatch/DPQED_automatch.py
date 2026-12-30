@@ -1639,9 +1639,16 @@ class FilterDialog(QtWidgets.QDialog):
         self.agree_levels.setToolTip('Also the consistent points where at least this many detectors agree, each '
                                      'level its own RIVAL_CONSISTENT_<band>_<L>px_a<K>.csv (e.g. 3, 5, 8: compared '
                                      'among the top 8, or the top above when larger). Empty: off')
+        self.agree_top = QtWidgets.QSpinBox()
+        self.agree_top.setRange(0, 40)
+        self.agree_top.setSpecialValueText('auto')
+        self.agree_top.setValue(int(settings.value('filter_agree_top', 0) or 0))
+        self.agree_top.setToolTip('With agreeing levels: how many detectors are compared (auto: the top above, at '
+                                  'least the largest level; one configuration per detector)')
         row2 = QtWidgets.QHBoxLayout()
         for label, wid in (('top', self.top), ('agreeing', self.agree), ('cells', self.cell_px),
-                           ('refined points', self.final_points), ('agreeing levels', self.agree_levels)):
+                           ('refined points', self.final_points), ('agreeing levels', self.agree_levels),
+                           ('of the top', self.agree_top)):
             row2.addWidget(QtWidgets.QLabel(label))
             row2.addWidget(wid)
         row2.addStretch(1)
@@ -1652,6 +1659,14 @@ class FilterDialog(QtWidgets.QDialog):
                               'scores the result')
         self.blind.setChecked(settings.value('filter_blind', 'false') in (True, 'true', '1'))
         f.addRow(self.blind)
+        self.report = QtWidgets.QCheckBox('the report (REPORT/: plots, shapefiles, statistics)')
+        self.report.setToolTip('Unticked: faster over many jobs; a later run with it ticked makes only the report')
+        self.report.setChecked(settings.value('filter_report', 'true') in (True, 'true', '1'))
+        f.addRow(self.report)
+        self.redo = QtWidgets.QCheckBox('do jobs again that were filtered before with these settings')
+        self.redo.setToolTip('Unticked: a job done before with the same settings is read back, so a run that was cut '
+                             'off goes on where it stopped')
+        f.addRow(self.redo)
         bb = QtWidgets.QDialogButtonBox()
         bb.addButton('Filter', QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole
                      if QT_API != 'PyQt5' else QtWidgets.QDialogButtonBox.AcceptRole)
@@ -1681,7 +1696,9 @@ class FilterDialog(QtWidgets.QDialog):
         for key, v in (('filter_top', self.top.value()), ('filter_agree', self.agree.value()),
                        ('filter_cell_px', self.cell_px.text()), ('filter_final_points', self.final_points.value()),
                        ('filter_blind', 'true' if self.blind.isChecked() else 'false'),
-                       ('filter_agree_levels', self.agree_levels.text().strip())):
+                       ('filter_agree_levels', self.agree_levels.text().strip()),
+                       ('filter_agree_top', self.agree_top.value()),
+                       ('filter_report', 'true' if self.report.isChecked() else 'false')):
             self.settings.setValue(key, v)
         self.settings.setValue('pack/share_local', self.share_local.text().strip())
         self.settings.setValue('pack/share_server', self.share_server.text().strip())
@@ -1713,6 +1730,12 @@ class FilterDialog(QtWidgets.QDialog):
             lv_a = []
         if lv_a:
             a += ['--agree-levels'] + [str(v) for v in lv_a]
+            if self.agree_top.value():
+                a += ['--agree-top', str(self.agree_top.value())]
+        if not self.report.isChecked():
+            a.append('--no-report')
+        if self.redo.isChecked():
+            a.append('--recompute')
         if self.jobs.text().strip():
             a += ['--jobs', self.jobs.text().strip()]
         if not self.cloud.isChecked():
@@ -4051,7 +4074,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         elif kind == 'filter':
             fdlg = getattr(self, '_last_filter_dialog', None)
             sub = fdlg.out_folder() if fdlg is not None else 'FILTERED'
-            self.lbl_status.setText(f'Filter done: each job\'s {sub}/ (RIVAL_FINAL, REPORT) — see Log.'
+            self.lbl_status.setText(f'Filter done: each job\'s {sub}/ (RIVAL_FINAL, REPORT); all jobs side by side '
+                                    f'in {sub}_ALL.csv and {sub}_LEVELS_ALL.csv — see Log.'
                                     if code == 0 else 'Filter: not done — see Log.')
         elif kind == 'target':
             self.lbl_status.setText('Targeting done — see Log (TARGET_*.csv / .png / shapefiles'

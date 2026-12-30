@@ -825,6 +825,120 @@ def test_target(tmp):
           ('MV', '/c1', '/l8', '/l8', 'C3'))
 
 
+def filter_resume_check(tmp):
+    """Filter points over many jobs (the agreeing levels of 96 server jobs): a
+    job done before with the same settings is read back, so a run cut off
+    goes on where it stopped; other settings, --recompute or a newer truth
+    ranking do it again; with no filter the job's own truth ranking is copied,
+    not scored again; each job's cross-check, one row per point set, is
+    CROSS_LEVELS.csv and all of them UNFILTERED_LEVELS_ALL.csv; --no-report
+    makes no REPORT/, and a later run with it makes only that."""
+    import contextlib
+    import io
+    import json
+    import time
+    import pandas as pd
+    import automatch_cloudfilter as CF
+    import automatch_cross as X
+    import automatch_report as RP
+    import automatch_truth as T
+    root = os.path.join(tmp, 'filter_resume')
+    dirs = []
+    for n in (901, 902):
+        d = os.path.join(root, f'output{n}')
+        os.makedirs(d, exist_ok=True)
+        truth = os.path.join(d, 'truth.csv')
+        pd.DataFrame({'In_X': [1.0], 'In_Y': [1.0], 'Ref_X': [2.0], 'Ref_Y': [2.0]}).to_csv(truth, index=False)
+        with open(os.path.join(d, 'job_used.json'), 'w', encoding='utf-8') as f:
+            json.dump({'input_path': f'/data/G1A_MV_{n}/G1A_MV_{n}_ort.tif', 'truth_csv': truth, 'output_dir': d}, f)
+        pd.DataFrame([{'channel': 'band5', 'detector': 'sift', 'working_crs': 'EPSG:32644'}]).to_csv(
+            os.path.join(d, 'RUN_MANIFEST.csv'), index=False)
+        pd.DataFrame([{'rank': 1, 'channel': 'band5', 'detector': 'sift', 'matcher': 'mnn', 'ransac': 'magsac2',
+                       'sweep': 'w1024', 'truth_rmse_m': 50.0 + n % 10, 'truth_reached': 5, 'truth_total': 6}]).to_csv(
+            os.path.join(d, 'TRUTH_RANKING.csv'), index=False)
+        with open(os.path.join(d, 'automatch.log'), 'w', encoding='utf-8') as f:
+            f.write('[Job] done\n')
+        past = time.time() - 60                      # made before the filter runs
+        for fn in os.listdir(d):
+            os.utime(os.path.join(d, fn), (past, past))
+        dirs.append(d)
+    calls = {'run': [], 'report': 0}
+
+    def fake_run(job_dir, top_n, min_agree, cell_km, **kw):
+        calls['run'].append(os.path.basename(job_dir))
+        r = {'channel': 'band5', 'top_n': top_n, 'min_agree': 3, 'cell_km': cell_km, 'points': 900,
+             'truth_rmse_m': 60.0, 'truth_reached': 5, 'truth_total': 6, 'consistent_cell_m_24px': 1080.0,
+             'consistent_points_24px': 500, 'consistent_truth_rmse_m_24px': 45.0, 'consistent_truth_reached_24px': 6,
+             'agree_pool': 10, 'final_points_24px': 24, 'final_truth_rmse_m_24px': 70.0,
+             'final_truth_reached_24px': 5}
+        for k, pts, rmse in ((3, 400, 44.0), (7, 80, 40.0)):
+            r.update({f'consistent_points_24px_a{k}': pts, f'consistent_truth_rmse_m_24px_a{k}': rmse,
+                      f'consistent_truth_reached_24px_a{k}': 6})
+        return {'band5': r}
+
+    def fake_report(out, quiet=False, truth_csv=''):
+        calls['report'] += 1
+        os.makedirs(os.path.join(out, 'REPORT'), exist_ok=True)
+
+    def no_compare(*a, **k):
+        raise AssertionError('scored again')
+    cross = {'top_n': 5, 'min_agree': 3, 'cell_km': 25.0, 'cell_px': [24], 'final_points': 24,
+             'rank_by': 'agreement', 'agree_levels': [3, 7], 'agree_top': 10}
+    orig = (X.run, RP.report, T.compare)
+    X.run, RP.report, T.compare = fake_run, fake_report, no_compare
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            d1 = CF.batch(root, '', cross=cross, kinds=(), report=False)
+            first = (list(calls['run']), calls['report'])
+            rep_first = os.path.isdir(os.path.join(dirs[0], 'UNFILTERED', 'REPORT'))
+            d2 = CF.batch(root, '', cross=cross, kinds=(), report=True)
+            again = (list(calls['run']), calls['report'], bool(d2['reused'].all()))
+            X._remember(os.path.join(dirs[1], 'UNFILTERED'), 'filter', None, CF.FILTER_SETTINGS)   # cut off there
+            CF.batch(root, '', cross=cross, kinds=(), report=False)
+            cut = list(calls['run'][len(first[0]):])
+            n0 = len(calls['run'])
+            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
+            other = len(calls['run']) - n0
+            n0 = len(calls['run'])
+            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False, recompute=True)
+            redo = len(calls['run']) - n0
+            n0 = len(calls['run'])
+            later = time.time() + 5                  # a later compare in job 901
+            os.utime(os.path.join(dirs[0], 'TRUTH_RANKING.csv'), (later, later))
+            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
+            newer = calls['run'][n0:]
+    finally:
+        X.run, RP.report, T.compare = orig
+    lv_all = os.path.join(root, 'UNFILTERED_LEVELS_ALL.csv')
+    lv = pd.read_csv(lv_all) if os.path.exists(lv_all) else pd.DataFrame(columns=['job', 'set'])
+    lv1 = pd.read_csv(os.path.join(dirs[0], 'UNFILTERED', 'CROSS_LEVELS.csv'))
+    ag = lv1[lv1['set'] == 'agree']
+    check('filter, many jobs: done once (no REPORT with --no-report), the truth ranking copied and not scored '
+          'again with no filter, the sensor from the input name',
+          (first, d1['sensor'].tolist(), d1['rmse_after_m'].tolist(),
+           pd.read_csv(os.path.join(dirs[0], 'UNFILTERED', 'TRUTH_RANKING.csv')).equals(
+               pd.read_csv(os.path.join(dirs[0], 'TRUTH_RANKING.csv'))), rep_first),
+          ((['output901', 'output902'], 0), ['MV', 'MV'], [51.0, 52.0], True, False))
+    check('filter, many jobs: done before with the same settings, read back (the report alone made when asked '
+          'for now); a job cut off done again, only it; other settings, --recompute, a newer truth ranking: again',
+          (again, cut, other, redo, newer, 'read back from UNFILTERED/UNFILTERED_SUMMARY.csv' in buf.getvalue()),
+          ((['output901', 'output902'], 2, True), ['output902'], 2, 2, ['output901'], True))
+    check('filter, many jobs: each job\'s cross-check one row per point set (CROSS_LEVELS.csv): the cross-check, '
+          'the consistent points, each agreeing level among the pool, the final picks; all jobs in '
+          'UNFILTERED_LEVELS_ALL.csv',
+          (lv1['set'].tolist(), ag['agree_min'].tolist(), ag['compared'].tolist(), ag['points'].tolist(),
+           ag['truth_rmse_m'].tolist(), sorted(set(lv['job'])), len(lv),
+           os.path.exists(os.path.join(root, 'UNFILTERED_ALL.csv'))),
+          (['cross', 'consistent', 'agree', 'agree', 'final'], [3, 7], [10, 10], [400, 80], [44.0, 40.0],
+           ['output901', 'output902'], 10, True))
+    r0 = X.level_rows({'top_n': 5, 'min_agree': 3, 'cell_km': 25.0, 'points': 10, 'final_points': 24,
+                       'final_truth_rmse_m': float('nan')})
+    check('cross levels: no agreement cells -- the cross-check and the final picks; a blank score stays blank',
+          ([r['set'] for r in r0], r0[1]['cell_px'], r0[1]['points'], r0[1]['truth_rmse_m'], r0[0]['cell_m']),
+          (['cross', 'final'], None, 24, None, 25000.0))
+
+
 def cross_batch_options_check(tmp):
     """cross --batch over many jobs takes the blind pick and the agreement
     levels too (each job's cross-check with them, and a job cross-checked
@@ -909,6 +1023,13 @@ def cross_agree_levels_check(tmp):
            res['consistent_points_2000px_a3'] > res['consistent_points_2000px_a5'] > res['consistent_points_2000px_a8'] > 0,
            '8+ of the top 8 agreeing' in so.getvalue()),
           (8, 5, ['en', 'es', 'wn', 'ws'], ['en', 'es', 'ws'], ['en', 'es'], True, True))
+    lv = X.level_rows(res)
+    check('cross agree levels: a real cross-check as one row per point set (what Filter points writes as '
+          'CROSS_LEVELS.csv): the cross-check, the 2000 px consistent points, the 3+, 5+, 8+ of 8 agreeing',
+          ([(r['set'], r['cell_px'], r['agree_min'], r['compared']) for r in lv],
+           [r['points'] for r in lv[2:]] == [res[f'consistent_points_2000px_a{k}'] for k in (3, 5, 8)]),
+          ([('cross', None, 3, 5), ('consistent', 2000, 3, 5), ('agree', 2000, 3, 8), ('agree', 2000, 5, 8),
+            ('agree', 2000, 8, 8)], True))
     with contextlib.redirect_stdout(io.StringIO()) as so:
         X.run(out, 5, 3, 25.0, working_crs='EPSG:32644', cfgs=[cfg(d) for d in 'abcdef'], cell_px=[2000],
               final_points=0, agree_levels=[3, 8])
@@ -2966,6 +3087,17 @@ def test_gui_dialog():
               (no_filter, '--no-cloud' in fna and '--no-interior' in fna, fn.out_folder(),
                fna[fna.index('--agree-levels') + 1:fna.index('--agree-levels') + 4], bad),
               ((True, []), True, 'UNFILTERED', ['3', '5', '8'], (0, 1)))
+        fn.agree_levels.setText('3, 5, 8')
+        fn.agree_top.setValue(10)
+        fn.report.setChecked(False)
+        fn.redo.setChecked(True)
+        fnb = fn.args()
+        check('gui: Filter points over many jobs: how many detectors the agreeing levels compare, no report, jobs '
+              'filtered before done again only when asked (by default read back: a run cut off goes on)',
+              (('--agree-top' in fna, '--no-report' in fna, '--recompute' in fna),
+               fnb[fnb.index('--agree-top') + 1] if '--agree-top' in fnb else '', '--no-report' in fnb,
+               '--recompute' in fnb),
+              ((False, False, False), '10', True, True))
         fn.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
@@ -7757,6 +7889,7 @@ def main():
         test_cross_levels(tmp)
         cross_agree_levels_check(tmp)
         cross_batch_options_check(tmp)
+        filter_resume_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

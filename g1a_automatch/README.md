@@ -369,11 +369,28 @@ in the job folder). For finished jobs, workstation or server: Tools →
 product-named CSVs, REPORT, FILTERED_SUMMARY.csv; FILTERED_ALL.csv for a
 folder of jobs). The dialog has the same settings under *Consistent points*,
 with *agreeing levels* (e.g. `3, 5, 8`: `--agree-levels`, the consistent points
-where at least that many detectors agree, each level its own file). With
+where at least that many detectors agree, each level its own file) compared
+among *of the top* detectors (`--agree-top`; auto: the top, at least the
+largest level). With
 neither filter ticked (`--no-cloud --no-interior`) nothing is left out: the
-job is scored and cross-checked again with those settings (blind pick, cells,
+job is cross-checked again with those settings (blind pick, cells,
 agreeing levels ...) into `<job>/UNFILTERED/`, beside FILTERED/ to compare, its
-own files untouched (Collect takes it with *UNFILTERED*). `python
+own files untouched (Collect takes it with *UNFILTERED*); its own truth
+ranking is copied, not scored again (nothing changed it, and scoring reads
+every match file over the share).
+
+Over many jobs: each job's cross-check, one row per point set (`set` =
+cross / consistent / agree / final, `cell_px`, `agree_min` of `compared`
+detectors, `points`, `truth_rmse_m`, `truth_reached` of `truth_total`), is
+`<job>/<FOLDER>/CROSS_LEVELS.csv`, and every job's in one table beside the
+jobs, `<FOLDER>_LEVELS_ALL.csv` (e.g. `UNFILTERED_LEVELS_ALL.csv`), with
+`<FOLDER>_ALL.csv`; both are rewritten after each job. A job already done
+with the same settings (`FILTER_SETTINGS.json`) is read back, so a run cut
+off goes on where it stopped; `--recompute` (*do jobs again*) redoes them,
+and so does a newer truth ranking or manifest in the job. `--no-report`
+(the *report* box unticked) skips REPORT/ (look vectors of every RIVAL
+file: slow for 100 jobs); a later run with it makes only the report. The
+log gives each job's time and how long the rest will take. `python
 automatch_cross.py <job> --cell-px 64 128 --final-points 24` (or `<folder of
 jobs> --batch --jobs 1064-1080 --recompute`) redoes the same in the job folder
 itself.

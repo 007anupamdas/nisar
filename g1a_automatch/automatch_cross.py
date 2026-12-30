@@ -815,6 +815,62 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
     return out
 
 
+LEVEL_COLUMNS = ['set', 'cell_px', 'cell_m', 'agree_min', 'compared', 'points', 'truth_rmse_m', 'truth_reached',
+                 'truth_total']
+
+
+def level_rows(res: Dict) -> List[Dict]:
+    """One channel's cross-check (a result of run(), or its CROSS_SUMMARY.csv
+    row) as one row per point set, LEVEL_COLUMNS: the cross-check itself
+    ('cross', cells of cell_km), per agreement cell the consistent points
+    ('consistent': min_agree of the top_n), each agreeing level ('agree': at
+    least agree_min of the agree_pool compared) and the final picks ('final');
+    the truth score of each where there is truth. Long, to set the levels
+    of many jobs side by side."""
+    import math
+    import re as _re
+
+    def val(k):
+        v = res.get(k)
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            return None
+        return v.item() if hasattr(v, 'item') else v
+
+    def num(k):
+        v = val(k)
+        return None if v is None else int(round(float(v)))
+
+    total, top, need = num('truth_total'), num('top_n'), num('min_agree')
+    cell_km = val('cell_km')
+    rows = [{'set': 'cross', 'cell_px': None, 'cell_m': None if cell_km is None else 1000.0 * float(cell_km),
+             'agree_min': need, 'compared': top, 'points': num('points'), 'truth_rmse_m': val('truth_rmse_m'),
+             'truth_reached': num('truth_reached'), 'truth_total': total}]
+    keys = [str(k) for k in res]
+    cells = sorted({int(m.group(1)) for k in keys for m in [_re.match(r'consistent_points_(\d+)px$', k)] if m})
+    finals = sorted({int(m.group(1)) for k in keys for m in [_re.match(r'final_points_(\d+)px$', k)] if m}
+                    | ({0} if val('final_points') is not None else set()))     # 0: no agreement cells
+    for L in sorted(set(cells) | set(finals)):
+        sfx = f'_{L}px' if L else ''
+        cell_m = val(f'consistent_cell_m{sfx}')
+        if L in cells:
+            rows.append({'set': 'consistent', 'cell_px': L, 'cell_m': cell_m, 'agree_min': need, 'compared': top,
+                         'points': num(f'consistent_points{sfx}'),
+                         'truth_rmse_m': val(f'consistent_truth_rmse_m{sfx}'),
+                         'truth_reached': num(f'consistent_truth_reached{sfx}'), 'truth_total': total})
+        for K in sorted({int(m.group(1)) for k in keys
+                         for m in [_re.match(rf'consistent_points_{L}px_a(\d+)$', k)] if m}):
+            key = f'{sfx}_a{K}'
+            rows.append({'set': 'agree', 'cell_px': L, 'cell_m': cell_m, 'agree_min': K, 'compared': num('agree_pool'),
+                         'points': num(f'consistent_points{key}'),
+                         'truth_rmse_m': val(f'consistent_truth_rmse_m{key}'),
+                         'truth_reached': num(f'consistent_truth_reached{key}'), 'truth_total': total})
+        if L in finals:
+            rows.append({'set': 'final', 'cell_px': L or None, 'cell_m': cell_m, 'agree_min': need, 'compared': top,
+                         'points': num(f'final_points{sfx}'), 'truth_rmse_m': val(f'final_truth_rmse_m{sfx}'),
+                         'truth_reached': num(f'final_truth_reached{sfx}'), 'truth_total': total})
+    return rows
+
+
 def from_truth_points(points_csv: str, ranking_csv: str, top_n: int = 5, min_agree: int = 0,
                       tol_m: Optional[float] = None) -> pd.DataFrame:
     """The cross-check replayed on a finished job's TRUTH_POINTS.csv and
@@ -928,7 +984,8 @@ def find_jobs(parent: str, jobs: Optional[set] = None) -> Tuple[List[str], Dict[
     number (the last digits of the name) is in jobs."""
     cands = [parent] + sorted(os.path.join(parent, n) for n in os.listdir(parent)
                               if os.path.isdir(os.path.join(parent, n))
-                              and n not in ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED', 'rival', '_cache', '_queue'))   # a job's own folders
+                              and n not in ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED', 'UNFILTERED', 'rival', '_cache',
+                                            '_queue'))   # a job's own folders
     found, skipped = [], {}
     for d in cands:
         name = os.path.basename(os.path.normpath(d))
@@ -1010,12 +1067,13 @@ def job_truth_csv(job_dir: str) -> str:
 SETTINGS_FILE = 'CROSS_SETTINGS.json'
 
 
-def _reusable(d: str, kind: str, want: Dict, result: str, inputs: List[str]) -> bool:
+def _reusable(d: str, kind: str, want: Dict, result: str, inputs: List[str], settings: str = SETTINGS_FILE) -> bool:
     """True when the folder already holds this kind of cross-check result,
     made with the same settings and newer than what it was computed from
-    (a later compare rewrites TRUTH_RANKING.csv, and then it is redone)."""
+    (a later compare rewrites TRUTH_RANKING.csv, and then it is redone).
+    inputs: names in d, or full paths; settings: the file the settings are kept in."""
     import json
-    sp, rp = os.path.join(d, SETTINGS_FILE), os.path.join(d, result)
+    sp, rp = os.path.join(d, settings), os.path.join(d, result)
     if not (os.path.exists(sp) and os.path.exists(rp)):
         return False
     try:
@@ -1029,9 +1087,10 @@ def _reusable(d: str, kind: str, want: Dict, result: str, inputs: List[str]) -> 
     return all(not os.path.exists(os.path.join(d, n)) or os.path.getmtime(os.path.join(d, n)) <= t for n in inputs)
 
 
-def _remember(d: str, kind: str, want: Dict) -> None:
+def _remember(d: str, kind: str, want: Optional[Dict], settings: str = SETTINGS_FILE) -> None:
+    """The settings this kind of result was made with (None: forgotten, it is redone)."""
     import json
-    sp = os.path.join(d, SETTINGS_FILE)
+    sp = os.path.join(d, settings)
     try:
         with open(sp, encoding='utf-8') as f:
             allk = json.load(f)

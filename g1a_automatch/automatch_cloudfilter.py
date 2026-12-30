@@ -36,9 +36,20 @@ does the same with two masks: cloud, and the interior of featureless areas
 (automatch_interior: the middle of water bodies and uniform blobs, their
 edges kept), into <job>/FILTERED/ (FILTERED_SUMMARY.csv, FILTERED_ALL.csv),
 and ends with the report (REPORT/: shapefiles, look vectors, statistics).
-With --no-cloud and --no-interior nothing is left out: the job is scored
-again and cross-checked with the settings given (--top, --cell-px,
---rank-by, --agree-levels ...) into <job>/UNFILTERED/.
+With --no-cloud and --no-interior nothing is left out: the job is
+cross-checked again with the settings given (--top, --cell-px, --rank-by,
+--agree-levels ...) into <job>/UNFILTERED/; its own truth ranking stands
+(copied, not scored again: nothing changed it).
+
+Each job's cross-check, one row per point set (the cross-check, the
+consistent points of each cell level, each agreeing level, the final picks,
+with their truth scores), is <job>/<folder>/CROSS_LEVELS.csv, and all of
+them <folder of jobs>/<FOLDER>_LEVELS_ALL.csv (e.g. UNFILTERED_LEVELS_ALL.csv).
+
+A job already done with the same settings (FILTER_SETTINGS.json beside its
+results) is read back, not done again, unless --recompute; a run cut off
+goes on where it stopped. --no-report: no REPORT/ (plots, shapefiles); a
+later run with the report makes only that.
 """
 from __future__ import annotations
 
@@ -62,6 +73,10 @@ import pandas as pd  # noqa: E402
 CLOUD_DIR = 'CLOUDMASKED'
 OLD_CLOUD_DIR = 'CLOUDFREE'
 NO_FILTER_DIR = 'UNFILTERED'      # Filter points with no filter: every match kept, the cross-check redone
+FILTER_SETTINGS = 'FILTER_SETTINGS.json'   # beside a filter's results: what they were made with (read back if the same)
+FILTER_V = 1                      # raise when what a filter writes changes: results made before are redone
+LEVELS_FILE = 'CROSS_LEVELS.csv'  # a job's cross-check, one row per point set (automatch_cross.level_rows)
+TRUTH_FILES = ('TRUTH_RANKING.csv', 'TRUTH_BY_DETECTOR_MATCHER.csv', 'TRUTH_MATCH_ACCURACY.csv', 'TRUTH_POINTS.csv')
 
 
 def out_name_for(kinds) -> str:
@@ -204,12 +219,59 @@ def interior_mask_for(job_dir: str, job: Dict, out: str, opts: Optional[Dict] = 
     return dict(info, band=band)
 
 
+def _settings(kinds, overrides, classes, dilate_px, cross, mask_path, interior_opts, interior_mask_path,
+              truth_csv) -> Dict:
+    """What a filter's results depend on (FILTER_SETTINGS.json): the same
+    again, and they are read back. Plain lists and numbers, as JSON keeps them."""
+    import automatch_cross as X
+    c = dict(cross or {})
+
+    def opt_int(v):
+        return None if v is None else int(v)
+    w = {'v': FILTER_V, 'kinds': list(kinds), 'truth_csv': truth_csv or '',
+         'cross': {'top_n': int(c.get('top_n', 5)), 'min_agree': int(c.get('min_agree', 0)),
+                   'cell_km': float(c.get('cell_km', 25.0)),
+                   'cell_px': None if c.get('cell_px') is None else X.cell_levels(c['cell_px']),
+                   'final_points': opt_int(c.get('final_points')), 'rank_by': c.get('rank_by') or 'auto',
+                   'agree_levels': sorted(int(v) for v in c.get('agree_levels') or []) or None,
+                   'agree_top': opt_int(c.get('agree_top'))}}
+    if 'cloud' in kinds:                # the device does not change the mask
+        w['cloud'] = {'overrides': {k: v for k, v in sorted((overrides or {}).items()) if k != 'cloud_device'},
+                      'classes': [int(v) for v in classes], 'dilate_px': int(dilate_px), 'mask': mask_path or '',
+                      'mv_bands': list(SENSOR_DEFAULTS['MV'].get('cloud_bands') or [])}
+    if 'interior' in kinds:
+        w['interior'] = {'opts': {k: v for k, v in sorted((interior_opts or {}).items())},
+                         'mask': interior_mask_path or ''}
+    return w
+
+
+def _report(out: str, name: str, truth_csv: str) -> None:
+    try:
+        import automatch_report as RP
+        RP.report(out, quiet=True, truth_csv=truth_csv)
+    except Exception as e:
+        print(f'[Filter] {name}: REPORT not written ({type(e).__name__}: {e})')
+
+
+def _sensor(job_dir: str, job: Dict) -> str:
+    """MV / HS / HV / ML of the job's input, from its name (else its pixel size), without opening it."""
+    try:
+        import automatch_bench as B
+        import automatch_truth as T
+        return B.sensor_of(str(job.get('input_path') or ''), T.job_resolution(job_dir))
+    except Exception:
+        return ''
+
+
 def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dilate_px: Optional[int] = None,
                cross: Optional[Dict] = None, mask_path: str = '', kinds=('cloud',), out_name: str = '',
-               interior_opts: Optional[Dict] = None, interior_mask_path: str = '') -> Dict:
+               interior_opts: Optional[Dict] = None, interior_mask_path: str = '', recompute: bool = False,
+               report: bool = True) -> Dict:
     """Filter one finished job (module docstring): kinds 'cloud' and / or
-    'interior'; into <job>/CLOUDMASKED (cloud only) or <job>/FILTERED; its
-    <folder>_SUMMARY row."""
+    'interior' (none: UNFILTERED); into <job>/CLOUDMASKED (cloud only) or
+    <job>/FILTERED; its <folder>_SUMMARY row. Read back when done before with
+    the same settings, unless recompute; report: REPORT/ too."""
+    import shutil
     import automatch_cross as X
     import automatch_rival as R
     import automatch_truth as T
@@ -223,6 +285,28 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
     os.makedirs(out, exist_ok=True)
     classes = [int(c) for c in (classes or job.get('cloud_mask_classes') or [1])]
     dilate_px = int(job.get('cloud_dilate_px') or 2) if dilate_px is None else int(dilate_px)
+    truth_csv = X.job_truth_csv(job_dir)
+    want = _settings(kinds, overrides, classes, dilate_px, cross, mask_path, interior_opts, interior_mask_path,
+                     truth_csv)
+    summary_csv = f'{out_name}_SUMMARY.csv'
+    inputs = [os.path.join(job_dir, n) for n in ('TRUTH_RANKING.csv', 'RUN_MANIFEST.csv')] + [
+        p for p in (truth_csv, mask_path, interior_mask_path) if p]
+    if not recompute and X._reusable(out, 'filter', want, summary_csv, inputs, FILTER_SETTINGS):
+        try:
+            row = pd.read_csv(os.path.join(out, summary_csv)).iloc[0].to_dict()
+        except Exception:
+            row = None
+        if row is not None:
+            row['reused'] = True
+            print(f'[Filter] {name}: read back from {out_name}/{summary_csv} (done before with the same settings; '
+                  f'--recompute to do it again)', flush=True)
+            if report and not os.path.isdir(os.path.join(out, 'REPORT')):
+                _report(out, name, truth_csv)
+            return row
+    X._remember(out, 'filter', None, FILTER_SETTINGS)       # until it is done: a run cut off is done again
+    for stale in (LEVELS_FILE,):
+        if os.path.exists(os.path.join(out, stale)):
+            os.remove(os.path.join(out, stale))
     row: Dict = {'job': name, 'filters': '+'.join(kinds) or 'none'}
     crs = T.working_crs_of(job_dir)
     samplers = []
@@ -263,11 +347,20 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
         keep.stats['rejected'] += int((~ok).sum())
         return ok
     keep.stats = {'seen': 0, 'rejected': 0}
-    truth_csv = X.job_truth_csv(job_dir)
     before = _best(os.path.join(job_dir, 'TRUTH_RANKING.csv'))
-    R.POINT_MASK = keep
+    own = [f for f in TRUTH_FILES if os.path.exists(os.path.join(job_dir, f))]
+    sensor = row.get('sensor') or _sensor(job_dir, job)
+    row['sensor'] = sensor
+    R.POINT_MASK = keep if kinds else None
     try:
-        if truth_csv:
+        if truth_csv and not kinds and 'TRUTH_RANKING.csv' in own:
+            # nothing left out: scoring every match again (all of them read, over the share) would only repeat
+            # the job's own truth ranking
+            for f in own:
+                shutil.copyfile(os.path.join(job_dir, f), os.path.join(out, f))
+            print(f"[Filter] {name}: no filter: the job's own truth ranking used ({', '.join(own)}), not scored again",
+                  flush=True)
+        elif truth_csv:
             res = T.compare(job_dir, truth_csv, float(job.get('truth_radius_m') or 5000.0), 'consensus', crs,
                             write=False, quiet=True, rebuild=False)
             for key, fname in (('ranking', 'TRUTH_RANKING.csv'), ('by_detector_matcher', 'TRUTH_BY_DETECTOR_MATCHER.csv'),
@@ -288,23 +381,27 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                 row[f'cross_{ch}_points'] = r.get('points')
                 if r.get('truth_rmse_m') is not None:
                     row[f'cross_{ch}_rmse_m'] = round(float(r['truth_rmse_m']), 1)
+            lv = [dict(job=name, sensor=sensor, channel=ch, **r) for ch, res_ch in xr.items()
+                  for r in X.level_rows(res_ch)]
+            if lv:
+                pd.DataFrame(lv, columns=['job', 'sensor', 'channel'] + X.LEVEL_COLUMNS).to_csv(
+                    os.path.join(out, LEVELS_FILE), index=False)
     finally:
         R.POINT_MASK = None
-    try:
-        import automatch_report as RP
-        RP.report(out, quiet=True, truth_csv=truth_csv)
-    except Exception as e:
-        print(f'[Filter] {name}: REPORT not written ({type(e).__name__}: {e})')
+    if report:
+        _report(out, name, truth_csv)
     after = _best(os.path.join(out, 'TRUTH_RANKING.csv')) if truth_csv else {}
     seen = keep.stats['seen']
     for kind, s in samplers:
         row[f'{kind}_rejected_pct'] = round(100.0 * s.stats['rejected'] / s.stats['seen'], 2) if s.stats['seen'] else None
-    row.update({'matches_checked': seen, 'rejected_pct': round(100.0 * keep.stats['rejected'] / seen, 2) if seen else None,
+    row.update({'matches_checked': seen if kinds else None,
+                'rejected_pct': (round(100.0 * keep.stats['rejected'] / seen, 2) if seen else None) if kinds else 0.0,
                 'best_before': before.get('config'), 'rmse_before_m': before.get('rmse_m'),
                 'reached_before': before.get('reached'), 'best_after': after.get('config'),
                 'rmse_after_m': after.get('rmse_m'), 'reached_after': after.get('reached'),
                 'truth': bool(truth_csv)})
-    pd.DataFrame([row]).to_csv(os.path.join(out, f'{out_name}_SUMMARY.csv'), index=False)
+    pd.DataFrame([row]).to_csv(os.path.join(out, summary_csv), index=False)
+    X._remember(out, 'filter', want, FILTER_SETTINGS)
     print(f"[Filter] {name}: " + ('; '.join(
               ([f"{row.get('cloud_pct')} % cloud ({row.get('cloud_method')})"] if 'cloud' in kinds else [])
               + ([f"{row.get('interior_pct')} % featureless interior"] if 'interior' in kinds else []))
@@ -317,9 +414,13 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
 
 def batch(folder: str, jobs: str = '', **kw) -> pd.DataFrame:
     """filter_job for one job folder, or every finished job under folder
-    (CLOUDMASKED_ALL.csv / FILTERED_ALL.csv there)."""
+    (CLOUDMASKED_ALL.csv / FILTERED_ALL.csv / UNFILTERED_ALL.csv there, and
+    <FOLDER>_LEVELS_ALL.csv: every job's CROSS_LEVELS.csv; both rewritten
+    after each job, so a run cut off still has what it did)."""
+    import time
     kinds = tuple(kw.get('kinds') if kw.get('kinds') is not None else ('cloud',))
-    all_name = out_name_for(kinds) + '_ALL.csv'
+    sub = kw.get('out_name') or out_name_for(kinds)
+    all_name, levels_name = sub + '_ALL.csv', sub + '_LEVELS_ALL.csv'
     import automatch_cross as X
     import automatch_truth as T
     T.restore_names(folder)                  # files renamed _<job> to be copied: the usual names back
@@ -331,16 +432,36 @@ def batch(folder: str, jobs: str = '', **kw) -> pd.DataFrame:
                   flush=True)
             return pd.DataFrame([{'job': os.path.basename(os.path.normpath(folder)), 'error': str(e)}])
     found, skipped = X.find_jobs(folder, X.parse_jobs(jobs))
-    rows = []
-    for d in found:
+    for n, why in sorted(skipped.items()):
+        print(f'[Filter] {n}: not filtered ({why})', flush=True)
+    rows, levels, spent = [], [], []
+    for k, d in enumerate(found, 1):
+        name = os.path.basename(os.path.normpath(d))
+        print(f'[Filter] ===== {k}/{len(found)} {name}', flush=True)
+        t0 = time.time()
         try:
             rows.append(filter_job(d, **kw))
         except Exception as e:
-            print(f'[CloudFilter] {os.path.basename(d)}: skipped ({type(e).__name__}: {e})', flush=True)
-            rows.append({'job': os.path.basename(d), 'error': f'{type(e).__name__}: {e}'})
+            print(f'[CloudFilter] {name}: skipped ({type(e).__name__}: {e})', flush=True)
+            rows.append({'job': name, 'error': f'{type(e).__name__}: {e}'})
+        lp = os.path.join(d, sub, LEVELS_FILE)
+        if 'error' not in rows[-1] and os.path.exists(lp):
+            try:
+                levels.append(pd.read_csv(lp))
+            except Exception:
+                pass
+        pd.DataFrame(rows).to_csv(os.path.join(folder, all_name), index=False)
+        if levels:
+            pd.concat(levels, ignore_index=True).to_csv(os.path.join(folder, levels_name), index=False)
+        if not rows[-1].get('reused'):
+            spent.append(time.time() - t0)
+            left = len(found) - k
+            print(f'[Filter] {name}: {spent[-1] / 60:.1f} min'
+                  + (f'; about {left * sum(spent) / len(spent) / 3600:.1f} h for the {left} left' if left else ''),
+                  flush=True)
     df = pd.DataFrame(rows)
-    df.to_csv(os.path.join(folder, all_name), index=False)
-    print(f'[Filter] {len(rows)} job(s); {all_name} in {folder}', flush=True)
+    print(f'[Filter] {len(rows)} job(s)' + (f", {sum(1 for r in rows if r.get('reused'))} read back" if rows else '')
+          + f'; {all_name}' + (f', {levels_name}' if levels else '') + f' in {folder}', flush=True)
     return df
 
 
@@ -379,6 +500,10 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
                              'largest level)')
         ap.add_argument('--edge-px', type=float, default=None,
                         help='interior: farther than this from any textured pixel (input pixels, default 4)')
+    ap.add_argument('--recompute', action='store_true',
+                    help='do every job again (default: a job done before with the same settings is read back)')
+    ap.add_argument('--no-report', action='store_true',
+                    help='no REPORT/ (plots, shapefiles): faster over many jobs; a later run with it makes only that')
     a = ap.parse_args(argv)
     if 'interior' in kinds:             # both off: no filter, the job scored and cross-checked again
         kinds = tuple(k for k in ('cloud', 'interior') if not getattr(a, f'no_{k}'))
@@ -398,7 +523,7 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
                  'final_points': a.final_points, 'rank_by': a.rank_by,
                  'agree_levels': getattr(a, 'agree_levels', None), 'agree_top': getattr(a, 'agree_top', None)},
           kinds=kinds,
-          interior_opts=io)
+          interior_opts=io, recompute=a.recompute, report=not a.no_report)
     return 0
 
 
