@@ -914,6 +914,117 @@ def deleted_truth_check(tmp):
           (T._input_frame(dirs[931]), T._input_frame(dirs[932])), ('ground', 'grid'))
 
 
+def neighbour_filter_check(tmp):
+    """The neighbour filter (automatch_job neighbours) on a finished job's
+    point sets, nothing matched again: a point set on an error field sloping
+    40 m per km with 4 % of its points 720 m wrong; each point compared with
+    a plane through its neighbours: every wrong one left out, few right
+    ones; the final points picked again from what is left; before and after
+    scored the same way; NEIGHBOUR_LEVELS.csv / NEIGHBOUR_ALL.csv; read back
+    when done with the same settings; OpenCV's search when scipy is missing."""
+    import builtins
+    import contextlib
+    import io
+    import json
+    import numpy as np
+    import pandas as pd
+    from pyproj import Transformer
+    import automatch_cross as X
+    import automatch_neighbours as NB
+    import automatch_rival as R
+    rng = np.random.default_rng(5)
+    root = os.path.join(tmp, 'nb_jobs')
+    d = os.path.join(root, 'output951')
+    u = os.path.join(d, 'UNFILTERED')
+    os.makedirs(u, exist_ok=True)
+    crs, E0, N0 = 'EPSG:32644', 400000.0, 2500000.0
+    g = np.arange(50) * 1080.0                               # a point per 24 px cell at 45 m
+    E, N = np.meshgrid(E0 + g, N0 + g)
+    E, N = E.ravel(), N.ravel()
+
+    def field(e, n):
+        return 12000.0 + 0.04 * (e - E0), 7000.0 - 0.02 * (n - N0)
+    tE, tN = field(E, N)
+    dE, dN = tE + rng.normal(0, 20, E.size), tN + rng.normal(0, 20, E.size)
+    bad = np.zeros(E.size, bool)
+    bad[rng.choice(E.size, 100, replace=False)] = True
+    dE[bad] += 600.0
+    dN[bad] -= 400.0
+    pts = pd.DataFrame({'x1-map': E, 'y1-map': N, 'x2-map': E - dE, 'y2-map': N - dN, 'E': E, 'N': N, 'dE': dE,
+                        'dN': dN, 'channel': 'band5', 'source_file': [f'det{i % 5}' for i in range(E.size)],
+                        'n_agree': 3 + np.arange(E.size) % 3, 'agree_spread_m': 10.0})
+
+    def put(df, name):
+        R.write_rival_csv(df, crs, os.path.join(u, name), os.path.join(u, name[:-4] + '_detail.csv'), frame='grid')
+    put(pts, 'RIVAL_CONSISTENT_band5_24px.csv')
+    put(pts[pts['n_agree'] >= 5], 'RIVAL_CONSISTENT_band5_24px_a5.csv')
+    fin0, _ = X.final_grid(pts, (E.min(), N.min(), E.max(), N.max()), 24)
+    put(fin0, 'RIVAL_FINAL_band5_24px.csv')
+    pd.DataFrame([{'channel': 'band5', 'top_n': 5, 'min_agree': 3, 'agree_pool': 10}]).to_csv(
+        os.path.join(u, 'CROSS_SUMMARY.csv'), index=False)
+    ti = rng.choice(np.flatnonzero(~bad & (E > E0 + 5000) & (E < E0 + 48000) & (N > N0 + 5000) & (N < N0 + 48000)),
+                    15, replace=False)
+    to_ll = Transformer.from_crs(crs, 'EPSG:4326', always_xy=True)
+    xe, xn = field(E[ti], N[ti])
+    ilo, ila = to_ll.transform(E[ti], N[ti])
+    rlo, rla = to_ll.transform(E[ti] - xe, N[ti] - xn)
+    truth = os.path.join(tmp, 'nb_truth.csv')
+    pd.DataFrame({'In_X': E[ti], 'In_Y': N[ti], 'Ref_X': E[ti] - xe, 'Ref_Y': N[ti] - xn, 'DX_Err': -xe,
+                  'DY_Err': -xn, 'Row': range(1, 16), 'In_Lon': ilo, 'In_Lat': ila, 'Ref_Lon': rlo,
+                  'Ref_Lat': rla}).to_csv(truth, index=False)
+    with open(os.path.join(d, 'job_used.json'), 'w', encoding='utf-8') as f:
+        json.dump({'input_path': '/gone/G1A_MV_951_ort.tif', 'truth_csv': truth, 'output_dir': d,
+                   'target_resolution': 45.0, 'final_points': 24, 'channels': ['band5']}, f)
+    pd.DataFrame([{'channel': 'band5', 'detector': 'sift', 'working_crs': crs}]).to_csv(
+        os.path.join(d, 'RUN_MANIFEST.csv'), index=False)
+    with open(os.path.join(d, 'automatch.log'), 'w', encoding='utf-8') as f:
+        f.write('[Job] done\n')
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        NB.main([root, '--jobs', '951'])
+        again = NB.batch(root, '951')
+        redo = NB.batch(root, '951', recompute=True)
+    lv = pd.read_csv(os.path.join(u, NB.LEVELS))
+    left = pd.read_csv(os.path.join(u, 'RIVAL_CONSISTENT_band5_24px_nb_detail.csv'), encoding='utf-8-sig')
+    key = lambda e, n: set(zip(np.round(e, 1), np.round(n, 1)))
+    kept = key(left['In_X'], left['In_Y'])
+    wrong_kept = len(key(E[bad], N[bad]) & kept)
+    right_lost = int((~bad).sum()) - len(key(E[~bad], N[~bad]) & kept)
+    fin = pd.read_csv(os.path.join(u, 'RIVAL_FINAL_band5_24px_nb_detail.csv'), encoding='utf-8-sig')
+    c, fr, ag = (lv[lv['set'] == k].iloc[0] for k in ('consistent', 'final', 'agree'))
+    check('neighbours: every point 720 m off its neighbours left out, under 2 % of the right ones (the error '
+          'sloping 40 m per km is no reason); the final points picked again without them; RIVAL\'s columns kept',
+          (wrong_kept, bool(right_lost < 0.02 * (~bad).sum()), len(fin) == len(fin0),
+           len(key(E[bad], N[bad]) & key(fin['In_X'], fin['In_Y'])), list(left.columns[:11]) == R.RIVAL_HEADER),
+          (0, True, True, 0, True))
+    check('neighbours: NEIGHBOUR_LEVELS.csv -- each set before / after (points, left out, truth RMSE no worse), '
+          'the agreeing level among its pool, the final picks; NEIGHBOUR_ALL.csv beside the jobs',
+          (lv['set'].tolist(), int(c['left_out']) >= 100, int(c['points_before']), int(ag['agree_min']),
+           int(ag['compared']), int(c['agree_min']), int(c['compared']),
+           float(c['truth_rmse_after_m']) <= float(c['truth_rmse_before_m']) + 1.0,
+           float(fr['truth_rmse_after_m']) <= float(fr['truth_rmse_before_m']) + 1.0, int(c['truth_total']),
+           os.path.exists(os.path.join(root, 'NEIGHBOUR_ALL.csv'))),
+          (['consistent', 'final', 'agree'], True, 2500, 5, 10, 3, 5, True, True, 15, True))
+    check('neighbours: done before with the same settings, read back; --recompute does it again',
+          (bool(again['reused'].all()), 'reused' in redo.columns and bool(redo['reused'].fillna(False).any()),
+           'read back from UNFILTERED' in buf.getvalue()), (True, False, True))
+    real_import = builtins.__import__
+
+    def no_scipy(name, *a, **k):
+        if name.startswith('scipy'):
+            raise ImportError('no scipy here')
+        return real_import(name, *a, **k)
+    with_scipy = NB.neighbour_keep(E, N, dE, dN)
+    builtins.__import__ = no_scipy
+    try:
+        with_cv2 = NB.neighbour_keep(E, N, dE, dN)
+    finally:
+        builtins.__import__ = real_import
+    check('neighbours: without scipy, OpenCV\'s nearest-neighbour search: the same points left out',
+          (float((with_scipy['keep'] == with_cv2['keep']).mean()) >= 0.995, int((~with_cv2['keep'] & bad).sum())),
+          (True, 100))
+
+
 def our_jobs_file_check(tmp):
     """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
     jobs share the output folder): the 96 jobs with ground truth above 1000,
@@ -8049,6 +8160,7 @@ def main():
         filter_resume_check(tmp)
         our_jobs_file_check(tmp)
         deleted_truth_check(tmp)
+        neighbour_filter_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

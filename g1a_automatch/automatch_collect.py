@@ -51,7 +51,7 @@ UPLOAD_PATTERNS = ('CLOUD_PARAMS_*.txt',)                                       
 FILTER_FOLDERS = ('CLOUDMASKED', 'CLOUDFREE', 'FILTERED', 'UNFILTERED')   # CLOUDFREE: the earlier name
 FILTER_FILES = ('TRUTH_RANKING.csv', 'CROSS_SUMMARY.csv', 'CLOUDMASKED_SUMMARY.csv', 'CLOUDFREE_SUMMARY.csv',
                 'FILTERED_SUMMARY.csv', 'UNFILTERED_SUMMARY.csv',
-                'TRUTH_CHECK.csv', 'CROSS_LEVELS.csv')
+                'TRUTH_CHECK.csv', 'CROSS_LEVELS.csv', 'NEIGHBOUR_LEVELS.csv')
 
 
 def job_id(job_dir: str) -> str:

@@ -401,7 +401,33 @@ the input's file name or one of its folders (the request ID,
 files in several folders is not used. The log says once per job where its
 truth came from. A job's own truth file comes first while it is there. The
 error frame of a deleted input (ground for lat/lon, grid for projected) is
-taken from the CRS its log names for it (`source_crs`). `python
+taken from the CRS its log names for it (`source_crs`).
+
+**Neighbour filter.** The cross-check keeps a point where several detectors
+agree within a cell, so a wrong match that several detectors share (a
+repeated pattern, a cloud edge) passes it. `python automatch_job.py
+neighbours <job | folder of jobs> --jobs log\OUR_JOBS.txt [--from auto]
+[--neighbours 24] [--radius-km 10] [--k 3.5] [--floor-px 1.5]
+[--final-points N] [--all-sets] [--truth-folder <folder>] [--recompute]`
+compares each point with a robust plane through its 24 nearest neighbours
+(within 10 km, the point itself left out: the error slopes up to ~40 m per
+km, so a plane, not their median) and leaves it out beyond 3.5 times their
+scatter, never for less than 1.5 px (the cross-check's tolerance); a point
+with fewer than 6 neighbours in reach is kept, not judged. Nothing is
+matched or read over the share again: the consistent sets already in
+`<job>/UNFILTERED/` (else the job folder; `--from`) are filtered into
+`..._nb.csv` beside them (with `_detail.csv`), the final points picked again
+from each filtered consistent set (`RIVAL_FINAL_<band>_<L>px_nb.csv`), and
+`NEIGHBOUR_LEVELS.csv` gives each set before and after: points, left out,
+not judged, truth RMSE and points reached (scored as the cross-check scores
+them); `NEIGHBOUR_ALL.csv` beside the jobs holds every job's, rewritten after
+each job. On a simulated scene (a point per 1.08 km, 40 m per km, 33 m
+noise, 3 % wrong) the defaults left out every point 250 m or more off, 93 %
+of those 120-300 m off, and 0.6 % of the right ones. Done with the same
+settings: read back (`NEIGHBOUR_SETTINGS.json`). `--all-sets`: also
+RIVAL_CROSS and RIVAL_DENSE. Without scipy it uses OpenCV's
+nearest-neighbour search. Collect takes NEIGHBOUR_LEVELS.csv with
+*UNFILTERED*. `python
 automatch_cross.py <job> --cell-px 64 128 --final-points 24` (or `<folder of
 jobs> --batch --jobs 1064-1080 --recompute`) redoes the same in the job folder
 itself.

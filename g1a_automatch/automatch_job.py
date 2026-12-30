@@ -2574,6 +2574,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         'the matches on cloud and inside featureless areas, score again into '
                                         'FILTERED/ (options: python automatch_cloudfilter.py -h)')
     flt.add_argument('rest', nargs=argparse.REMAINDER)
+    sub.add_parser('neighbours', help='finished jobs\' point sets: leave out the points whose offset disagrees with '
+                                      'their neighbours\', the final points picked again, scored before and after '
+                                      '(nothing matched again; options: python automatch_neighbours.py -h)'
+                   ).add_argument('rest', nargs=argparse.REMAINDER)
     tg = sub.add_parser('target', help='targeting accuracy of a product against its intended track (BAND_META + '
                                        'range file; options: python automatch_target.py -h)')
     tg.add_argument('rest', nargs=argparse.REMAINDER)
@@ -2639,6 +2643,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv and argv[0] == 'filter':
         import automatch_cloudfilter as CF
         return CF.main(list(argv[1:]), kinds=('cloud', 'interior'))
+    if argv and argv[0] == 'neighbours':
+        import automatch_neighbours as NB
+        return NB.main(list(argv[1:]))
     if argv and argv[0] == 'target':
         import automatch_target as TG
         return TG.main(list(argv[1:]))
