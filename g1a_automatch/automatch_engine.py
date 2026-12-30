@@ -5855,6 +5855,10 @@ KORNIA_EQUIVALENT: Dict[str, str] = {
 DETECTOR_ALIASES: Dict[str, Tuple[str, Dict[str, List]]] = {
     'disk_depth': ('disk', {'checkpoint': ['depth']}),
     'disk_epipolar': ('disk', {'checkpoint': ['epipolar']}),
+    # LoFTR with its indoor weights, by the names its results carry (the truth rankings, the speed table the
+    # Pack dialog's speed groups come from, the presets): selectable as such, run as LoFTR with those weights
+    'loftr-windoor': ('loftr', {'pretrained': ['indoor']}),
+    'loftr-windoornew': ('loftr', {'pretrained': ['indoor_new']}),
 }
 
 EXTERNAL_DETECTORS: Dict[str, Dict] = {}

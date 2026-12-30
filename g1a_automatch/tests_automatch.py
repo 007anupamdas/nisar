@@ -6442,6 +6442,33 @@ def cloudfilter_share_check(tmp):
           (os.path.normpath(seen.get('weights') or ''), info.get('sensor')), (os.path.normpath(wd), 'MV'))
 
 
+def loftr_variant_aliases_check(tmp):
+    """LoFTR's indoor weights by the names its results carry (loftr-windoor,
+    loftr-windoornew: the rankings, the speed table the Pack dialog's speed
+    groups come from, the presets) are selectable: run as LoFTR with those
+    weights, tagged the same; a job naming them passes preflight (job 1748
+    stopped there: 'detector loftr-windoor: not available'). Every non-imcui
+    name in the presets and the speed table resolves to a detector."""
+    import automatch_engine as E
+    import automatch_job as J
+    import automatch_presets as P
+    built = []
+    for n in ('loftr-windoor', 'loftr-windoornew'):
+        m = next(E.iter_variants(n, E.PipelineConfig()))
+        built.append((E.resolve_detector_name(n)[0], m.get_filename_prefix(), m.pretrained))
+    job = J.normalize({'detectors': ['loftr-windoor', 'loftr-windoornew', 'sift'], 'input_path': os.path.join(tmp, 'x.tif'),
+                       'reference_dir': tmp, 'output_dir': os.path.join(tmp, 'o'), 'device': 'cpu'})
+    errs = J.preflight(job, check_weights=False).get('errors') or []
+    names = set(P.detector_seconds()[0])
+    for v in P.SENSORS.values():
+        names |= set(v.get('detectors') or [])
+    odd = sorted(d for d in names if not d.startswith('imw-') and E.resolve_detector_name(d)[0] not in E.KORNIA_DETECTORS)
+    check('LoFTR indoor weights selectable by their result names (loftr-windoor / -windoornew): run as LoFTR with '
+          'those weights, the same tags; preflight takes them; every preset and speed-table name resolves',
+          (built, [e for e in errs if 'detector' in e], odd),
+          ([('loftr', 'loftr-windoor', 'indoor'), ('loftr', 'loftr-windoornew', 'indoor_new')], [], []))
+
+
 def report_rival_style_check(tmp):
     """The report's look-vector plots as RIVAL draws them: its title (Satellite:
     Sensor Direction: .. DOP: .. Session: .. Strip: ..) from the metadata beside
@@ -7660,6 +7687,7 @@ def main():
         test_pair_cache_fast(tmp)
         truthcheck_files_check(tmp)
         report_rival_style_check(tmp)
+        loftr_variant_aliases_check(tmp)
         rival_stats_check(tmp)
         cloudfilter_share_check(tmp)
         rival_read_retry_check(tmp)
