@@ -825,6 +825,46 @@ def test_target(tmp):
           ('MV', '/c1', '/l8', '/l8', 'C3'))
 
 
+def cross_batch_options_check(tmp):
+    """cross --batch over many jobs takes the blind pick and the agreement
+    levels too (each job's cross-check with them, and a job cross-checked
+    without them is not read back as if it had them)."""
+    import contextlib
+    import io
+    import json
+    import automatch_cross as X
+    parent = os.path.join(tmp, 'batch_jobs')
+    for j in ('output1690', 'output1691'):
+        os.makedirs(os.path.join(parent, j, 'band1_toC1', 'filtered_x'), exist_ok=True)
+        with open(os.path.join(parent, j, 'job_used.json'), 'w') as f:
+            json.dump({'cross_cell_px': [64]}, f)
+    seen = []
+    real = (X.run, X.best_finals, X.find_jobs)
+    def fake_run(d, *a, **k):                     # as run(): its CROSS_SUMMARY.csv in the job folder
+        seen.append((os.path.basename(d), k.get('rank_by'), k.get('agree_levels'), k.get('agree_top')))
+        open(os.path.join(d, 'CROSS_SUMMARY.csv'), 'w').write('channel,points\nband1,5\n')
+        return {'band1': {'points': 5}}
+    X.run = fake_run
+    X.best_finals = lambda *a, **k: []
+    X.find_jobs = lambda parent_, jobs=None: ([os.path.join(parent, j) for j in ('output1690', 'output1691')], {})
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = X.main([parent, '--batch', '--jobs', '1690-1691', '--rank-by', 'agreement', '--agree-levels', '3',
+                           '4', '5', '6', '7', '--agree-top', '10'])
+            n_first = len(seen)
+            X.main([parent, '--batch', '--jobs', '1690-1691', '--rank-by', 'agreement', '--agree-levels', '3', '4',
+                    '5', '6', '7', '--agree-top', '10'])            # the same settings: read back
+            n_again = len(seen)
+            X.main([parent, '--batch', '--jobs', '1690-1691', '--rank-by', 'agreement'])     # without levels: redone
+    finally:
+        X.run, X.best_finals, X.find_jobs = real
+    check('cross --batch: each job cross-checked blind with agreement levels 3-7 among the top 10; the same settings '
+          'read back; other settings redone; CROSS_ALL.csv written',
+          (code, sorted(seen[:2]), n_first, n_again, len(seen), os.path.exists(os.path.join(parent, 'CROSS_ALL.csv'))),
+          (0, [('output1690', 'agreement', [3, 4, 5, 6, 7], 10), ('output1691', 'agreement', [3, 4, 5, 6, 7], 10)],
+           2, 2, 4, True))
+
+
 def cross_agree_levels_check(tmp):
     """cross --agree-levels 3 5 8: the consistent points split by how many
     detectors agree, each level its own file, among a pool of at least the
@@ -7716,6 +7756,7 @@ def main():
         test_consistent_points(tmp)
         test_cross_levels(tmp)
         cross_agree_levels_check(tmp)
+        cross_batch_options_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)
