@@ -535,6 +535,31 @@ class DeviceCombo(QtWidgets.QComboBox):
         self.setCurrentIndex(i)
 
 
+def jobs_row(edit, parent=None):
+    """The Jobs field and a File… button for a text file of job numbers (e.g.
+    log/OUR_JOBS.txt: a job or range per line, # comments): only the jobs
+    listed are opened, so other teams' jobs in the same output folder are
+    left alone. edit stays the QLineEdit the dialog reads."""
+    w = QtWidgets.QWidget(parent)
+    lay = QtWidgets.QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.addWidget(edit, 1)
+    b = QtWidgets.QPushButton('File…')
+    b.setToolTip('A text file of job numbers, e.g. log/OUR_JOBS.txt (a job or range per line, # comments): only '
+                 'those jobs are opened -- other teams\' jobs in the same folder are left alone')
+
+    def pick():
+        cur = edit.text().strip().strip('"')
+        start = cur if os.path.isfile(cur) else os.path.join(HERE, 'log')
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(w, 'Job numbers', start, 'Text files (*.txt);;All files (*)')
+        if path:
+            edit.setText(path)
+    b.clicked.connect(pick)
+    lay.addWidget(b)
+    w.button = b
+    return w
+
+
 class PathRow(QtWidgets.QWidget):
     """Line edit + browse button(s)."""
 
@@ -1511,8 +1536,8 @@ class CollectDialog(QtWidgets.QDialog):
         self.folder.setToolTip('A job folder or a folder of jobs (e.g. V:\\ICIGDev\\GPUPOC\\output)')
         f.addRow('Job folder(s)', self.folder)
         self.jobs = QtWidgets.QLineEdit(settings.value('collect_jobs', '') or '')
-        self.jobs.setPlaceholderText('all, or e.g. 1690-1710')
-        f.addRow('Jobs', self.jobs)
+        self.jobs.setPlaceholderText('all, or e.g. 1690-1710, or a file of them (File…)')
+        f.addRow('Jobs', jobs_row(self.jobs, self))
         self.to = PathRow('dir')
         self.to.setText(settings.value('collect_to', '') or '')
         self.to.setToolTip('A folder of its own for the copies (the one you upload from)')
@@ -1561,6 +1586,12 @@ class CollectDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, 'Collect', 'Choose an existing job folder (or folder of jobs) and '
                                                            'the folder to copy to.')
             return
+        try:
+            import automatch_cross as X
+            X.parse_jobs(self.jobs.text())
+        except ValueError as e:
+            QtWidgets.QMessageBox.warning(self, 'Collect', str(e))
+            return
         for k, v in (('collect_folder', self.folder.text().strip()), ('collect_jobs', self.jobs.text().strip()),
                      ('collect_to', self.to.text().strip()), ('collect_split', self.split.value()),
                      ('collect_CLOUDMASKED', self.take['CLOUDMASKED'].isChecked()),
@@ -1588,8 +1619,10 @@ class FilterDialog(QtWidgets.QDialog):
         self.folder.setToolTip('A job folder or a folder of jobs (workstation or, through the share mapping, server)')
         f.addRow('Job folder(s)', self.folder)
         self.jobs = QtWidgets.QLineEdit(settings.value('filter_jobs', '') or '')
-        self.jobs.setPlaceholderText("all, or e.g. 1064-1069")
-        f.addRow('Jobs', self.jobs)
+        self.jobs.setPlaceholderText("all, or e.g. 1064-1069, or a file of them (File…, e.g. log/OUR_JOBS.txt)")
+        self.jobs.setToolTip('On the server\'s output folder give the jobs (or a file of them): only those are '
+                             'opened and written into, other teams\' jobs there are left alone')
+        f.addRow('Jobs', jobs_row(self.jobs, self))
         self.share_local = QtWidgets.QLineEdit(settings.value('pack/share_local', 'V:\\'))
         self.share_server = QtWidgets.QLineEdit(settings.value('pack/share_server', '/maintenance/'))
         row = QtWidgets.QHBoxLayout()
@@ -1684,6 +1717,12 @@ class FilterDialog(QtWidgets.QDialog):
             self.levels()
         except ValueError:
             QtWidgets.QMessageBox.warning(self, 'Filter', 'Agreeing levels: whole numbers, e.g. 3, 5, 8')
+            return
+        try:
+            import automatch_cross as X
+            X.parse_jobs(self.jobs.text())
+        except ValueError as e:
+            QtWidgets.QMessageBox.warning(self, 'Filter', str(e))
             return
         self.settings.setValue('filter_folder', self.folder.text().strip())
         self.settings.setValue('filter_jobs', self.jobs.text().strip())
@@ -1832,8 +1871,8 @@ class BenchDialog(QtWidgets.QDialog):
                             'only read (each job\'s own cross-check files are written into its folder)')
         f.addRow('Results folder', self.out)
         self.jobs = QtWidgets.QLineEdit(settings.value('bench_jobs', '') or '')
-        self.jobs.setPlaceholderText('all finished automatch jobs (or e.g. 335-366, 370)')
-        f.addRow('Jobs', self.jobs)
+        self.jobs.setPlaceholderText('all finished automatch jobs (or e.g. 335-366, 370, or a file of them: File…)')
+        f.addRow('Jobs', jobs_row(self.jobs, self))
         self.success = QtWidgets.QDoubleSpinBox()
         self.success.setRange(0.5, 50)
         self.success.setSuffix(' px')

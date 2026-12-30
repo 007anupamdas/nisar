@@ -700,7 +700,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                          '(the workstation\'s and the server\'s): one benchmark over all, written to the first '
                          '(or --out)')
     ap.add_argument('--out', default='', help='where the BENCH_*.csv go (default: the first folder)')
-    ap.add_argument('--jobs', default='', help="only these job numbers, e.g. '335-366, 370'")
+    ap.add_argument('--jobs', default='', help="only these job numbers, e.g. '335-366, 370', or a text file of "
+                                               "them (log\\OUR_JOBS.txt): the others in the folder (other teams') "
+                                               "are not opened")
     ap.add_argument('--success-px', type=float, default=3.0, help='success: half the truth points within this (px)')
     ap.add_argument('--recompute', action='store_true', help='measure the scenes again (SCENE_INFO.json)')
     ap.add_argument('--top', type=int, default=5, help='cross-check: configurations compared, one per detector')

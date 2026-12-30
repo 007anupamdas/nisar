@@ -164,7 +164,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('folder', help='a job folder or a folder of jobs')
     ap.add_argument('--to', required=True, help='where the files go (a folder of its own, e.g. the upload folder)')
-    ap.add_argument('--jobs', default='', help='only these jobs, e.g. 1690-1710 (default: every finished one)')
+    ap.add_argument('--jobs', default='', help='only these jobs, e.g. 1690-1710, or a text file of them (log\\OUR_JOBS.txt); '
+                         'default: every finished one')
     ap.add_argument('--split-mb', type=float, default=0.0,
                     help='logs larger than this are cut into parts aa, ab, ... (default 0: whole)')
     ap.add_argument('--extras', action='store_true', help='also CLOUD_INFO, CLOUD_PARAMS, TRUTH_CHECK, CROSS_SUMMARY')

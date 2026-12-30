@@ -928,9 +928,22 @@ def from_truth_points(points_csv: str, ranking_csv: str, top_n: int = 5, min_agr
 
 
 def parse_jobs(text: str) -> Optional[set]:
-    """'335-363, 370' -> {335, ..., 363, 370}; '' -> None (every job)."""
+    """'335-363, 370' -> {335, ..., 363, 370}; '' -> None (every job); a text
+    file of them (e.g. log/OUR_JOBS.txt: a job or range per line, '#' starts a
+    comment) -> its jobs. Only the jobs listed are opened: other teams' jobs
+    in the same folder are left alone. A file listing none, or a file name
+    that does not exist, is refused (never 'every job')."""
     if not text or not str(text).strip():
         return None
+    t = str(text).strip().strip('"\'')
+    if os.path.isfile(t):
+        with open(t, encoding='utf-8-sig') as f:
+            listed = ' '.join(line.split('#', 1)[0] for line in f)
+        if not listed.strip():
+            raise ValueError(f'jobs: {t} lists no job numbers')
+        return parse_jobs(listed)
+    if re.search(r'\.[A-Za-z]\w*$|[\\/]', t):          # a file name, but no such file
+        raise ValueError(f'jobs: {t}: no such file (a text file of job numbers, or numbers like 335-363, 370)')
     out = set()
     for part in re.split(r'[,;\s]+', str(text).strip()):
         if not part:
@@ -1249,7 +1262,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument('--share-server', default='', help='the same share on the server, e.g. /maintenance/')
     ap.add_argument('--recompute', action='store_true',
                     help='with --batch: compute again even where a cross-check with the same settings exists')
-    ap.add_argument('--jobs', default='', help="with --batch: only these job numbers, e.g. '335-363, 370'")
+    ap.add_argument('--jobs', default='', help="with --batch: only these job numbers, e.g. '335-363, 370', or a text file of "
+                         "them (log\\OUR_JOBS.txt): the others in the folder (other teams') are not opened")
     ap.add_argument('--from-truth-points', action='store_true',
                     help='replay on output_dir/TRUTH_POINTS.csv + TRUTH_RANKING.csv only (no match files)')
     ap.add_argument('--device', default='', help='accepted for symmetry with the other commands: the cross-check '

@@ -469,7 +469,8 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     ap = argparse.ArgumentParser(description='Reject the match points of finished jobs that fall on cloud'
                                  + (' or inside featureless areas' if 'interior' in kinds else ''))
     ap.add_argument('folder', help='a job output folder, or a folder of them')
-    ap.add_argument('--jobs', default='', help="only these job numbers, e.g. '335-366, 370'")
+    ap.add_argument('--jobs', default='', help="only these job numbers, e.g. '335-366, 370', or a text file of them "
+                         "(log\\OUR_JOBS.txt): the others in the folder (other teams') are not opened")
     ap.add_argument('--method', default='', help='cloud method for every image (default: the job\'s; auto: by sensor)')
     ap.add_argument('--mv-bands', type=int, nargs=3, default=None, metavar=('RED', 'GREEN', 'NIR'),
                     help='MV with OmniCloudMask: its three bands (default 5 4 6)')

@@ -825,6 +825,19 @@ def test_target(tmp):
           ('MV', '/c1', '/l8', '/l8', 'C3'))
 
 
+def our_jobs_file_check(tmp):
+    """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
+    jobs share the output folder): the 96 jobs with ground truth above 1000,
+    as in SERVER_TRUTH_JOBS.csv."""
+    import pandas as pd
+    import automatch_cross as X
+    t = pd.read_csv(os.path.join(HERE, 'log', 'SERVER_TRUTH_JOBS.csv'))
+    want = set(t[t['above_1000'].astype(str).str.lower() == 'true']['job'].astype(int))
+    got = X.parse_jobs(os.path.join(HERE, 'log', 'OUR_JOBS.txt'))
+    check('log/OUR_JOBS.txt: our 96 server jobs with ground truth above 1000, none of another team\'s',
+          (len(got), got == want, min(got), max(got)), (96, True, 1061, 1733))
+
+
 def filter_resume_check(tmp):
     """Filter points over many jobs (the agreeing levels of 96 server jobs): a
     job done before with the same settings is read back, so a run cut off
@@ -862,6 +875,21 @@ def filter_resume_check(tmp):
         for fn in os.listdir(d):
             os.utime(os.path.join(d, fn), (past, past))
         dirs.append(d)
+    # another team's finished job in the same output folder, its files renamed _903 (opening it would copy
+    # them back, a write): not in our jobs file, it must not be touched at all
+    theirs = os.path.join(root, 'output903')
+    os.makedirs(theirs, exist_ok=True)
+    with open(os.path.join(theirs, 'job_used_903.json'), 'w', encoding='utf-8') as f:
+        json.dump({'input_path': '/data/G1A_MV_903/x.tif', 'output_dir': theirs}, f)
+    pd.DataFrame([{'channel': 'band5', 'working_crs': 'EPSG:32644'}]).to_csv(
+        os.path.join(theirs, 'RUN_MANIFEST.csv'), index=False)
+    with open(os.path.join(theirs, 'automatch_903.log'), 'w', encoding='utf-8') as f:
+        f.write('[Job] done\n')
+    snap = lambda: sorted((n, os.path.getmtime(os.path.join(theirs, n))) for n in os.listdir(theirs))
+    other_before = snap()
+    ours = os.path.join(tmp, 'OUR_JOBS_test.txt')
+    with open(ours, 'w', encoding='utf-8', newline='\r\n') as f:      # as Notepad writes it
+        f.write('\ufeff# our jobs\n901  # MV band5\n\n902\n')
     calls = {'run': [], 'report': 0}
 
     def fake_run(job_dir, top_n, min_agree, cell_km, **kw):
@@ -889,24 +917,24 @@ def filter_resume_check(tmp):
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
-            d1 = CF.batch(root, '', cross=cross, kinds=(), report=False)
+            d1 = CF.batch(root, ours, cross=cross, kinds=(), report=False)
             first = (list(calls['run']), calls['report'])
             rep_first = os.path.isdir(os.path.join(dirs[0], 'UNFILTERED', 'REPORT'))
-            d2 = CF.batch(root, '', cross=cross, kinds=(), report=True)
+            d2 = CF.batch(root, ours, cross=cross, kinds=(), report=True)
             again = (list(calls['run']), calls['report'], bool(d2['reused'].all()))
             X._remember(os.path.join(dirs[1], 'UNFILTERED'), 'filter', None, CF.FILTER_SETTINGS)   # cut off there
-            CF.batch(root, '', cross=cross, kinds=(), report=False)
+            CF.batch(root, ours, cross=cross, kinds=(), report=False)
             cut = list(calls['run'][len(first[0]):])
             n0 = len(calls['run'])
-            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
+            CF.batch(root, ours, cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
             other = len(calls['run']) - n0
             n0 = len(calls['run'])
-            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False, recompute=True)
+            CF.batch(root, ours, cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False, recompute=True)
             redo = len(calls['run']) - n0
             n0 = len(calls['run'])
             later = time.time() + 5                  # a later compare in job 901
             os.utime(os.path.join(dirs[0], 'TRUTH_RANKING.csv'), (later, later))
-            CF.batch(root, '', cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
+            CF.batch(root, ours, cross=dict(cross, agree_levels=[3, 5, 7]), kinds=(), report=False)
             newer = calls['run'][n0:]
     finally:
         X.run, RP.report, T.compare = orig
@@ -934,6 +962,10 @@ def filter_resume_check(tmp):
            ['output901', 'output902'], 10, True))
     r0 = X.level_rows({'top_n': 5, 'min_agree': 3, 'cell_km': 25.0, 'points': 10, 'final_points': 24,
                        'final_truth_rmse_m': float('nan')})
+    check('filter over our jobs file (log/OUR_JOBS.txt: a job per line, # comments, as Notepad saves it): '
+          'another team\'s finished job in the same folder never opened -- nothing written or copied back in it',
+          (sorted(set(calls['run'])), snap() == other_before, os.path.isdir(os.path.join(theirs, 'UNFILTERED')),
+           sorted(set(lv['job']))), (['output901', 'output902'], True, False, ['output901', 'output902']))
     check('cross levels: no agreement cells -- the cross-check and the final picks; a blank score stays blank',
           ([r['set'] for r in r0], r0[1]['cell_px'], r0[1]['points'], r0[1]['truth_rmse_m'], r0[0]['cell_m']),
           (['cross', 'final'], None, 24, None, 25000.0))
@@ -3098,6 +3130,19 @@ def test_gui_dialog():
                fnb[fnb.index('--agree-top') + 1] if '--agree-top' in fnb else '', '--no-report' in fnb,
                '--recompute' in fnb),
               ((False, False, False), '10', True, True))
+        warned = []
+        G.QtWidgets.QMessageBox.warning = staticmethod(lambda *a_, **k_: warned.append(a_[-1]))
+        try:
+            fn.jobs.setText(os.path.join(tempfile.gettempdir(), 'OUR_JOBS_not_there.txt'))
+            fn.setResult(0)
+            fn._ok()
+            missing_jobs = (fn.result(), any('no such file' in str(m) for m in warned))
+        finally:
+            G.QtWidgets.QMessageBox.warning = orig_w
+        btns = [b.text() for b in fn.jobs.parentWidget().findChildren(G.QtWidgets.QPushButton)]
+        check('gui: Filter points takes a file of job numbers (File… beside Jobs, e.g. log/OUR_JOBS.txt); a file '
+              'that is not there is refused before anything runs',
+              ('File…' in btns, missing_jobs), (True, (0, True)))
         fn.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
@@ -5144,6 +5189,25 @@ def test_cross_check(tmp):
     except ValueError:
         bad = True
     check('cross batch: a malformed job filter is refused', bad, True)
+    jf = os.path.join(tmp, 'jobs_list.txt')
+    with open(jf, 'w', encoding='utf-8') as f:
+        f.write('# our jobs\n1061  # HV\n1067-1069\n\n1733 # ML\n')
+    empty = os.path.join(tmp, 'jobs_none.txt')
+    with open(empty, 'w', encoding='utf-8') as f:
+        f.write('# none of ours yet\n\n')
+
+    def refused(v):
+        try:
+            X.parse_jobs(v)
+            return ''
+        except ValueError as e:
+            return str(e)
+    check('jobs from a text file (a job or range per line, # comments; quoted too); a file listing none and a '
+          'file name that is not there are refused, never taken as every job',
+          (sorted(X.parse_jobs(jf)), sorted(X.parse_jobs(f'"{jf}"')), 'lists no job numbers' in refused(empty),
+           'no such file' in refused(os.path.join(tmp, 'OUR_JOBS_missing.txt')),
+           'no such file' in refused('log\\OUR_JOBS.tx'), sorted(X.parse_jobs('1061, 1067-1068'))),
+          ([1061, 1067, 1068, 1069, 1733], [1061, 1067, 1068, 1069, 1733], True, True, True, [1061, 1067, 1068]))
     # each job's own ground truth, from its job_used.json, through the share's mount here
     share = os.path.join(tmp, 'share')
     jd = os.path.join(share, 'ICIGDev', 'GPUPOC', 'output', 'output359')
@@ -7890,6 +7954,7 @@ def main():
         cross_agree_levels_check(tmp)
         cross_batch_options_check(tmp)
         filter_resume_check(tmp)
+        our_jobs_file_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

@@ -362,7 +362,7 @@ deviation above 3 x the image's noise). New jobs leave such matches out
 everywhere (`interior_filter`, on by default; `INTERIOR_MASK_<band>.tif`
 in the job folder). For finished jobs, workstation or server: Tools →
 **Filter points…**, or `python automatch_job.py filter <job | folder of jobs>
-[--jobs 1064-1069] [--no-cloud] [--no-interior] [--edge-px 4] [--top 5 --min-agree 3]
+[--jobs 1064-1069 | --jobs log\OUR_JOBS.txt] [--no-cloud] [--no-interior] [--edge-px 4] [--top 5 --min-agree 3]
 [--cell-px 64 128] [--final-points 24] --share-local V:\ --share-server /maintenance/`
 — cloud and interior masks, the job scored again into `<job>/FILTERED/`
 (ranking, consistent points per agreement level, final and rigid picks, the
@@ -1120,9 +1120,17 @@ In a shared output folder (`output/output359`, …), `--batch` takes only
 finished automatch jobs. A job counts as finished when its folder has
 `job_used.json` and `RUN_MANIFEST.csv`, and `[Job] done` ends its
 `automatch.log`; compare jobs with `TRUTH_RANKING.csv` + `TRUTH_POINTS.csv`
-count too. Running jobs are listed as skipped, and other users' or other
-tools' folders are ignored. `--jobs "335-363, 370"` (GUI: *Jobs*) limits the
-check to those job numbers.
+count too. Running jobs are listed as skipped, and other tools' folders are
+ignored. `--jobs "335-363, 370"` (GUI: *Jobs*) limits the check to those job
+numbers. Another team's automatch jobs look like ours, so on the server's
+shared output folder always give the jobs, best as a text file of them:
+`--jobs log\OUR_JOBS.txt` (a job or range per line, `#` comments; GUI: the
+*File…* button beside *Jobs*). Only the jobs listed are opened, nothing in
+the others is read or written, for every command that takes `--jobs`
+(filter, cloudfilter, cross `--batch`, collect, bench). A file that lists no
+job, or a file name that is not there, is refused, never taken as every
+job. `log/OUR_JOBS.txt` lists our 96 server jobs with ground truth above
+1000 (from `log/SERVER_TRUTH_JOBS.csv`).
 
 A folder that already holds a cross-check made with the same settings
 (`CROSS_SETTINGS.json` beside `CROSS_SUMMARY.csv` /
