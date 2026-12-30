@@ -403,7 +403,9 @@ truth came from. A job's own truth file comes first while it is there. The
 error frame of a deleted input (ground for lat/lon, grid for projected) is
 taken from the CRS its log names for it (`source_crs`).
 
-**Neighbour filter.** The cross-check keeps a point where several detectors
+**Neighbour filter** (Tools → *Neighbour filter…*, beside *Filter points…*:
+the same settings, the job folder and jobs file taken from Filter points).
+The cross-check keeps a point where several detectors
 agree within a cell, so a wrong match that several detectors share (a
 repeated pattern, a cloud edge) passes it. `python automatch_job.py
 neighbours <job | folder of jobs> --jobs log\OUR_JOBS.txt [--from auto]

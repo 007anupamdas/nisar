@@ -1800,6 +1800,153 @@ class FilterDialog(QtWidgets.QDialog):
         return a
 
 
+class NeighbourDialog(QtWidgets.QDialog):
+    """The neighbour filter (automatch_job neighbours) on finished jobs' point
+    sets: a point whose offset disagrees with its neighbours' (a robust plane
+    through them) is left out, the final points picked again, each set scored
+    before and after; nothing matched again (the sets Filter points or the job
+    wrote are read)."""
+
+    FROM = (('auto', 'auto: UNFILTERED when there, else the job folder'), ('UNFILTERED', 'UNFILTERED'),
+            ('FILTERED', 'FILTERED'), ('CLOUDMASKED', 'CLOUDMASKED'), ('.', 'the job folder itself'))
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Neighbour filter of finished jobs')
+        self.settings = settings
+        f = QtWidgets.QFormLayout(self)
+        val = lambda k, d='': settings.value(k, d) or d
+        self.folder = PathRow('dir')
+        self.folder.setText(val('nb_folder', val('filter_folder')))
+        self.folder.setToolTip('A job folder or a folder of jobs (workstation or, through the share mapping, server)')
+        f.addRow('Job folder(s)', self.folder)
+        self.jobs = QtWidgets.QLineEdit(val('nb_jobs', val('filter_jobs')))
+        self.jobs.setPlaceholderText('all, or e.g. 1064-1069, or a file of them (File…, e.g. log/OUR_JOBS.txt)')
+        self.jobs.setToolTip('On the server\'s output folder give the jobs (or a file of them): only those are '
+                             'opened and written into, other teams\' jobs there are left alone')
+        f.addRow('Jobs', jobs_row(self.jobs, self))
+        self.src = QtWidgets.QComboBox()
+        for key, label in self.FROM:
+            self.src.addItem(label, key)
+        i = self.src.findData(val('nb_from', 'auto'))
+        self.src.setCurrentIndex(max(0, i))
+        self.src.setToolTip('The job\'s folder whose point sets (RIVAL_CONSISTENT_*.csv) are filtered; the '
+                            'results go beside them (..._nb.csv, NEIGHBOUR_LEVELS.csv)')
+        f.addRow('Point sets from', self.src)
+        self.neighbours = QtWidgets.QSpinBox()
+        self.neighbours.setRange(6, 200)
+        self.neighbours.setValue(int(val('nb_neighbours', 24)))
+        self.neighbours.setToolTip('How many nearest points each point is compared with (a plane through them)')
+        self.radius = QtWidgets.QDoubleSpinBox()
+        self.radius.setRange(0.5, 100.0)
+        self.radius.setDecimals(1)
+        self.radius.setSuffix(' km')
+        self.radius.setValue(float(val('nb_radius_km', 10.0)))
+        self.radius.setToolTip('Only neighbours this close count; a point with fewer than 6 in reach is kept')
+        self.k = QtWidgets.QDoubleSpinBox()
+        self.k.setRange(1.5, 10.0)
+        self.k.setDecimals(1)
+        self.k.setSingleStep(0.5)
+        self.k.setValue(float(val('nb_k', 3.5)))
+        self.k.setToolTip('Left out beyond this many times the neighbours\' scatter')
+        self.floor = QtWidgets.QDoubleSpinBox()
+        self.floor.setRange(0.0, 20.0)
+        self.floor.setDecimals(1)
+        self.floor.setSuffix(' px')
+        self.floor.setValue(float(val('nb_floor_px', 1.5)))
+        self.floor.setToolTip('Never left out for less than this (the cross-check\'s own tolerance: 1.5 px)')
+        row = QtWidgets.QHBoxLayout()
+        for label, wid in (('neighbours', self.neighbours), ('within', self.radius), ('left out beyond', self.k),
+                           ('x their scatter, at least', self.floor)):
+            row.addWidget(QtWidgets.QLabel(label))
+            row.addWidget(wid)
+        row.addStretch(1)
+        f.addRow('Each point against', row)
+        self.final_points = QtWidgets.QSpinBox()
+        self.final_points.setRange(-1, 1000)
+        self.final_points.setSpecialValueText("the job's")
+        self.final_points.setValue(int(val('nb_final_points', -1)))
+        self.final_points.setToolTip('Final points picked again from each filtered consistent set (one per '
+                                     'sub-tile); the job\'s number, or 0: none')
+        self.final_points.setMaximumWidth(110)
+        f.addRow('Final points again', self.final_points)
+        self.all_sets = QtWidgets.QCheckBox('also RIVAL_CROSS and RIVAL_DENSE (default: the consistent sets)')
+        self.all_sets.setChecked(str(val('nb_all_sets', 'false')).lower() == 'true')
+        f.addRow(self.all_sets)
+        self.truth_folder = PathRow('dir')
+        self.truth_folder.setText(val('nb_truth_folder', val('filter_truth_folder')))
+        self.truth_folder.setToolTip('A folder of truth files here: a job whose own truth file is gone (deleted) or '
+                                     'that names none takes its own from it, by its input\'s file name or request '
+                                     'ID, its band first')
+        f.addRow('Truth folder (optional)', self.truth_folder)
+        self.share_local = QtWidgets.QLineEdit(val('pack/share_local', 'V:\\'))
+        self.share_server = QtWidgets.QLineEdit(val('pack/share_server', '/maintenance/'))
+        srow = QtWidgets.QHBoxLayout()
+        srow.addWidget(self.share_local)
+        srow.addWidget(QtWidgets.QLabel('here  =  on the server'))
+        srow.addWidget(self.share_server)
+        f.addRow('Share mapping', srow)
+        self.redo = QtWidgets.QCheckBox('do jobs again that were done before with these settings')
+        self.redo.setToolTip('Unticked: a job done before with the same settings is read back, so a run that was cut '
+                             'off goes on where it stopped')
+        f.addRow(self.redo)
+        bb = QtWidgets.QDialogButtonBox()
+        bb.addButton('Filter', QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole
+                     if QT_API != 'PyQt5' else QtWidgets.QDialogButtonBox.AcceptRole)
+        bb.addButton(QtWidgets.QDialogButtonBox.StandardButton.Cancel if QT_API != 'PyQt5'
+                     else QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def from_folder(self) -> str:
+        """--from: auto, UNFILTERED, FILTERED, CLOUDMASKED or . (the job folder)."""
+        return str(self.src.currentData() or 'auto')
+
+    def _ok(self):
+        if not os.path.isdir(self.folder.text().strip()):
+            QtWidgets.QMessageBox.warning(self, 'Neighbour filter', 'Choose an existing job folder or folder of jobs.')
+            return
+        try:
+            import automatch_cross as X
+            X.parse_jobs(self.jobs.text())
+        except ValueError as e:
+            QtWidgets.QMessageBox.warning(self, 'Neighbour filter', str(e))
+            return
+        if self.truth_folder.text() and not os.path.isdir(self.truth_folder.text()):
+            QtWidgets.QMessageBox.warning(self, 'Neighbour filter', 'The truth folder does not exist (or leave it '
+                                                                    'empty).')
+            return
+        for k, v in (('nb_folder', self.folder.text().strip()), ('nb_jobs', self.jobs.text().strip()),
+                     ('nb_from', self.from_folder()), ('nb_neighbours', self.neighbours.value()),
+                     ('nb_radius_km', self.radius.value()), ('nb_k', self.k.value()),
+                     ('nb_floor_px', self.floor.value()), ('nb_final_points', self.final_points.value()),
+                     ('nb_all_sets', 'true' if self.all_sets.isChecked() else 'false'),
+                     ('nb_truth_folder', self.truth_folder.text()),
+                     ('pack/share_local', self.share_local.text().strip()),
+                     ('pack/share_server', self.share_server.text().strip())):
+            self.settings.setValue(k, v)
+        self.accept()
+
+    def args(self):
+        a = ['neighbours', self.folder.text().strip(), '--from', self.from_folder(),
+             '--neighbours', str(self.neighbours.value()), '--radius-km', f'{self.radius.value():g}',
+             '--k', f'{self.k.value():g}', '--floor-px', f'{self.floor.value():g}']
+        if self.final_points.value() >= 0:
+            a += ['--final-points', str(self.final_points.value())]
+        if self.all_sets.isChecked():
+            a.append('--all-sets')
+        if self.jobs.text().strip():
+            a += ['--jobs', self.jobs.text().strip()]
+        if self.truth_folder.text():
+            a += ['--truth-folder', self.truth_folder.text()]
+        if self.redo.isChecked():
+            a.append('--recompute')
+        if self.share_local.text().strip() and self.share_server.text().strip():
+            a += ['--share-local', self.share_local.text().strip(), '--share-server', self.share_server.text().strip()]
+        return a
+
+
 class TargetDialog(QtWidgets.QDialog):
     """Targeting accuracy (automatch_target): a product folder, its
     BAND_META.txt or a request ID, the range files folder, the output."""
@@ -2897,6 +3044,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
                      ('Collect for upload…', self.collect_dialog))
         analysis = (('Benchmark & cross-check…', self.bench_dialog), ('Finish a job…', self.finish_dialog),
                     ('Report…', self.report_dialog), ('Filter points…', self.filter_dialog),
+                    ('Neighbour filter…', self.neighbour_dialog),
                     ('Compare with truth…', self.truthcheck_dialog), ('Targeting…', self.target_dialog),
                     ('Train matchers…', self.train_tool),
                     ('Cloud mask test…', self.cloud_dialog), ('Cloud sweep…', self.cloud_sweep_dialog))
@@ -4033,10 +4181,12 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self.proc_buffer = ''
         self._events = []
         self.proc.start(sys.executable, [JOB_SCRIPT] + args)
-        busy = kind in ('run', 'preflight', 'pack', 'bench', 'cloud', 'cloudsweep', 'report', 'target', 'filter')
+        busy = kind in ('run', 'preflight', 'pack', 'bench', 'cloud', 'cloudsweep', 'report', 'target', 'filter',
+                        'neighbours')
         self.btn_run.setEnabled(not busy)
         self.btn_preflight.setEnabled(not busy)
-        self.btn_stop.setEnabled(kind in ('run', 'pack', 'bench', 'cloud', 'cloudsweep', 'report', 'target', 'filter'))
+        self.btn_stop.setEnabled(kind in ('run', 'pack', 'bench', 'cloud', 'cloudsweep', 'report', 'target', 'filter',
+                                          'neighbours'))
         self.lbl_status.setText(f'{kind} …')
         return True
 
@@ -4128,6 +4278,13 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             self.lbl_status.setText(f'Filter done: each job\'s {sub}/ (RIVAL_FINAL, REPORT); all jobs side by side '
                                     f'in {sub}_ALL.csv and {sub}_LEVELS_ALL.csv — see Log.'
                                     if code == 0 else 'Filter: not done — see Log.')
+        elif kind == 'neighbours':
+            ndlg = getattr(self, '_last_neighbour_dialog', None)
+            src = ndlg.from_folder() if ndlg is not None else 'auto'
+            where = {'auto': 'UNFILTERED/ (else the job folder)', '.': 'folder'}.get(src, src + '/')
+            self.lbl_status.setText(f"Neighbour filter done: each job's {where} (..._nb.csv, NEIGHBOUR_LEVELS.csv); all "
+                                    f"jobs before / after in NEIGHBOUR_ALL.csv — see Log."
+                                    if code == 0 else 'Neighbour filter: not done — see Log.')
         elif kind == 'target':
             self.lbl_status.setText('Targeting done — see Log (TARGET_*.csv / .png / shapefiles'
                                     + (f' in {self._target_out}' if getattr(self, '_target_out', '') else '') + ')'
@@ -4398,6 +4555,15 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         if run:
             dlg.show()
             self._last_filter_dialog = dlg
+        return dlg
+
+    def neighbour_dialog(self, *_, run=True):
+        """The neighbour filter on finished jobs' point sets; run=False returns it unshown (tests)."""
+        dlg = NeighbourDialog(self.settings, self)
+        dlg.accepted.connect(lambda: self._start_simple(dlg.args(), 'neighbours'))
+        if run:
+            dlg.show()
+            self._last_neighbour_dialog = dlg
         return dlg
 
     def truthcheck_dialog(self, *_, run=True):

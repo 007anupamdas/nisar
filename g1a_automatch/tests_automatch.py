@@ -2591,7 +2591,8 @@ def test_gui_cloud():
         tools = [a.text().replace('&&', '&') for a in w.menuBar().actions()[0].menu().actions()]
         check('gui: the analysis tools in their own row and in the Tools menu; the version in the title',
               (w.btn_cloud_sweep.parentWidget() is not None, tools, G.AUTOMATCH_VERSION in w.windowTitle()),
-              (True, ['Benchmark & cross-check…', 'Finish a job…', 'Report…', 'Filter points…', 'Compare with truth…', 'Targeting…', 'Train matchers…', 'Cloud mask test…',
+              (True, ['Benchmark & cross-check…', 'Finish a job…', 'Report…', 'Filter points…', 'Neighbour filter…',
+                      'Compare with truth…', 'Targeting…', 'Train matchers…', 'Cloud mask test…',
                       'Cloud sweep…', 'Collect files for upload…'], True))
         w.in_path.setText(img)
         w.cloud_conf.setValue(0.8)
@@ -3348,6 +3349,38 @@ def test_gui_dialog():
         check('gui: Filter points takes a truth folder here, for jobs whose truth file was deleted with its input',
               fnt[fnt.index('--truth-folder') + 1] if '--truth-folder' in fnt else '', tempfile.gettempdir())
         fn.close()
+        nd = w.neighbour_dialog(run=False)
+        nd.folder.setText(tempfile.gettempdir())
+        nd.jobs.setText(os.path.join(HERE, 'log', 'OUR_JOBS.txt'))
+        nd.src.setCurrentIndex(nd.src.findData('UNFILTERED'))
+        nd.neighbours.setValue(32)
+        nd.k.setValue(3.0)
+        nd.final_points.setValue(-1)
+        nd.truth_folder.setText(tempfile.gettempdir())
+        nd.redo.setChecked(True)
+        na = nd.args()
+        nd.final_points.setValue(0)
+        nd.all_sets.setChecked(True)
+        nb2 = nd.args()
+        opt = lambda a_, k_: a_[a_.index(k_) + 1] if k_ in a_ else None
+        warned = []
+        G.QtWidgets.QMessageBox.warning = staticmethod(lambda *a_, **k_: warned.append(a_[-1]))
+        try:
+            nd.jobs.setText(os.path.join(tempfile.gettempdir(), 'OUR_JOBS_not_there.txt'))
+            nd.setResult(0)
+            nd._ok()
+            bad_jobs = (nd.result(), any('no such file' in str(m) for m in warned))
+        finally:
+            G.QtWidgets.QMessageBox.warning = orig_w
+        nb_btn = [b for b in w.findChildren(G.QtWidgets.QPushButton) if b.text() == 'Neighbour filter…']
+        check('gui: Neighbour filter… beside Filter points: its settings go to automatch_job neighbours (the sets of '
+              "UNFILTERED/, 32 neighbours, k 3, the job's final points unless given, 0: none; the truth folder; do "
+              'again); a jobs file that is not there is refused',
+              (na[0], opt(na, '--from'), opt(na, '--neighbours'), opt(na, '--k'), '--final-points' in na,
+               opt(na, '--truth-folder'), '--recompute' in na, str(opt(na, '--jobs')).endswith('OUR_JOBS.txt'),
+               opt(nb2, '--final-points'), '--all-sets' in nb2, bad_jobs, len(nb_btn)),
+              ('neighbours', 'UNFILTERED', '32', '3', False, tempfile.gettempdir(), True, True, '0', True, (0, True), 1))
+        nd.close()
         tcmd = w.train_tool(start=False)
         check('gui: Train matchers opens gcp_train\'s window as its own program (found beside g1a_automatch)',
               (bool(tcmd) and tcmd[-1].replace('\\', '/').endswith('gcp_train/gcp_train_gui.py'),
