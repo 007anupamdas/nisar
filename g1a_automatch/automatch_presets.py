@@ -155,6 +155,9 @@ SENSORS: Dict[str, Dict] = {
     'MV': {'detectors': ['disk', 'imw-xoftr', 'imw-sfd2-nn', 'imw-topicfm', 'imw-liftfeat-nn', 'imw-eloftr', 'imw-dkm', 'dog', 'imw-aliked-lg', 'imw-minima-loftr', 'imw-darkfeat-nn', 'sift', 'imw-xfeat-lg', 'imw-sp-lg', 'loftr', 'hessian', 'gftt', 'imw-lanet-nn', 'imw-xfeat-dense', 'dedode', 'loftr-windoornew', 'imw-sp-nn', 'imw-ripe-nn', 'imw-alike-nn', 'loftr-windoor', 'keynet'],
            'window_sizes': [1024], 'band_hint': 'band3 (650 nm)',
            'cloud_method_MV': 'omnicloudmask', 'cloud_bands': ['band5', 'band4', 'band6'],
+           # 24 and 48 px agreement cells (1.1 and 2.2 km): 48 px 2.6 % lower truth RMSE than 96 px in the MV
+           # jobs, 24 px as good as 48, 12 px no better (98 server truth jobs, 2027-01-01)
+           'cross_cell_px': [24, 48],
            'note': 'MX-VNIR: 1024 px windows (better than 2048 in every MV job); clouds by OmniCloudMask on bands '
                    '5, 4, 6. From jobs 1066-1069: disk, MINIMA-RoMa / -LoFTR and loftr were in the top 10 most '
                    'often; the fast list is the ones at 1-3 min per pass among the top 20.'},
@@ -239,7 +242,7 @@ BEST_METHOD: Dict[str, Dict] = {
 
 # The ranking the built-in lists come from; a presets file written for an
 # earlier one keeps its own settings but not its detector lists.
-PRESETS_VERSION = '2027-01-01'
+PRESETS_VERSION = '2027-01-01b'
 RANKED_KEYS = ('detectors',)
 RESET_KEYS = ('cross_cell_px',)        # defaults changed since: a presets file from before takes the current ones
 GONE_KEYS = ('fast_detectors', 'slow_detectors')       # no longer used

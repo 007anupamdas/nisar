@@ -440,10 +440,11 @@ def consistent_points(top: List[Dict], cell_m: float, tol_m: float, need: int,
                               'kept_max_gap_m']).reset_index(drop=True), cells
 
 
-# Per sensor, the agreement cells when a job leaves them to its sensor (cross_cell_px 'auto'): HS 12 and
-# 24 px (12 px: 9 % lower truth RMSE than 24 px in HS jobs, 98 server truth jobs, 2027-01-01); the rest
-# CONSISTENT_CELL_PX
-SENSOR_CELL_PX: Dict[str, List[int]] = {'HS': [12, 24]}
+# Per sensor, the agreement cells when a job leaves them to its sensor (cross_cell_px 'auto'), about 1-2 km
+# on the ground where it helped (98 server truth jobs, 2027-01-01): HS 12 and 24 px (180 m pixels; 12 px
+# 9 % lower truth RMSE than 24 px), MV 24 and 48 px (45 m pixels; 48 px 2.6 % lower than 96 px, 24 px as
+# good as 48, smaller no better); the rest CONSISTENT_CELL_PX
+SENSOR_CELL_PX: Dict[str, List[int]] = {'HS': [12, 24], 'MV': [24, 48]}
 
 
 def sensor_cell_px(sensor: str) -> List[int]:
@@ -1291,7 +1292,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument('--cell-px', type=int, nargs='+', default=None,
                     help=f'agreement levels: cells of these many working pixels where the top detectors must agree, '
                          f'one best point each, and a final pick from each (default the job\'s cross_cell_px; auto '
-                         f'or none: by sensor, HS {" ".join(map(str, SENSOR_CELL_PX["HS"]))}, the others '
+                         f'or none: by sensor, HS {" ".join(map(str, SENSOR_CELL_PX["HS"]))}, MV '
+                         f'{" ".join(map(str, SENSOR_CELL_PX["MV"]))}, the others '
                          f'{" ".join(map(str, CONSISTENT_CELL_PX))}; 0: off)')
     ap.add_argument('--final-points', type=int, nargs='+', default=None,
                     help=f'RIVAL_FINAL / RIVAL_BEST_FINAL: one best point per sub-tile of a grid of about this many '

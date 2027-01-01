@@ -980,7 +980,8 @@ DEFAULT_JOB: Dict = {
     'cross_cell_px': 'auto',     # agreement levels, RIVAL_CONSISTENT / RIVAL_FINAL_<channel>_<L>px.csv: cells of L working px (8 x 8 in a 512 px
                                  # window) where the top detectors must agree; the best keypoint of each is kept,
                                  # and RIVAL_FINAL / RIVAL_BEST_FINAL pick only among these (0: off); auto: by
-                                 # sensor, HS 12 and 24 px, the rest 64 and 128 (automatch_cross.sensor_cell_px)
+                                 # sensor, HS 12 and 24 px, MV 24 and 48, the rest 64 and 128
+                                 # (automatch_cross.sensor_cell_px)
     'final_points': 24,          # RIVAL_FINAL_<channel>.csv: one best point per sub-tile of a grid of this many
                                  # over the scene; a tile on water / cloud / featureless ground fails (FINAL_TILES_*)
     'interior_filter': True,     # leave out matches inside featureless areas (water bodies, uniform blobs);

@@ -1028,7 +1028,7 @@ def neighbour_filter_check(tmp):
 def cross_defaults_check(tmp):
     """The cross-check's defaults since the 98 truth jobs (2027-01-01): a job
     compares the top 10 configurations with 3 agreeing; its agreement cells
-    'auto', by sensor: HS 12 and 24 px, the others 64 and 128 (from the
+    'auto', by sensor: HS 12 and 24 px, MV 24 and 48, the others 64 and 128 (from the
     input's name); a job from before keeps the cells it was run with."""
     import json
     import automatch_cross as X
@@ -1043,9 +1043,9 @@ def cross_defaults_check(tmp):
             json.dump({'input_path': '/maintenance/in/' + name, 'cross_cell_px': cells}, f)
         out.append(X._job_cell_px(d))
     check('cross defaults: a job compares the top 10 with 3 agreeing; its cells auto, by sensor (HS 12 and 24 px, '
-          'the others 64 and 128); a job from before keeps its own',
+          'MV 24 and 48, the others 64 and 128); a job from before keeps its own',
           ((dj['cross_top_n'], dj['cross_min_agree'], dj['cross_cell_px']), out, X.cell_levels('auto')),
-          ((10, 3, 'auto'), [[12, 24], [64, 128], [64, 128], [64, 128]], [64, 128]))
+          ((10, 3, 'auto'), [[12, 24], [24, 48], [64, 128], [64, 128]], [64, 128]))
     check('cross defaults: how many must agree when not given: 3, or more than half when fewer than 5 are '
           'compared (never all of 3)',
           [X.auto_agree(n) for n in (2, 3, 4, 5, 10, 20)], [2, 2, 3, 3, 3, 3])
@@ -2198,10 +2198,10 @@ def test_presets(tmp):
           (5, 10, 20, min(30, len(P.SENSORS['MV']['detectors'])), True, True, True, True, (3, 3, 3), True,
            ['fastest', 'fast', 'medium', 'slow']))
     check('presets: the cross-check compares the top 10 of those run (fastest: its 5), 3 agreeing (3 of 10 beat '
-          '3 of the top 5 over 98 truth jobs); HS agreement cells 12 and 24 px, the others 64 and 128',
+          '3 of the top 5 over 98 truth jobs); agreement cells HS 12 and 24 px, MV 24 and 48, HV 64 and 128',
           ((jf['cross_top_n'], ja['cross_top_n'], jm['cross_top_n'], js['cross_top_n']), js['cross_min_agree'],
            job['cross_cell_px'], jf['cross_cell_px'], pre['HV']['cross_cell_px']),
-          ((5, 10, 10, 10), 3, [12, 24], [64, 128], [64, 128]))
+          ((5, 10, 10, 10), 3, [12, 24], [24, 48], [64, 128]))
     import json as _json
     old_file = os.path.join(tmp, 'presets_before.json')
     with open(old_file, 'w', encoding='utf-8') as f:
@@ -2386,8 +2386,8 @@ def test_gui_run(tmp):
           'top X / top Y fields follow the sensor',
           ('HS preset' in shown and 'imw-minima-roma' in shown, 'choose it' in unknown, 'MV preset' in w.summary.text(),
            w.top_n.value(), w.agree.value()), (True, True, True, 10, 3))
-    check('run window: the agreement cells follow the sensor (HS 12, 24 px; MV 64, 128)',
-          (hs_cells, w.cell_px.text()), ('12, 24', '64, 128'))
+    check('run window: the agreement cells follow the sensor (HS 12, 24 px; MV 24, 48)',
+          (hs_cells, w.cell_px.text()), ('12, 24', '24, 48'))
     w.top_n.setValue(2)
     w.agree.setValue(2)
     data = os.path.join(tmp, 'synth')

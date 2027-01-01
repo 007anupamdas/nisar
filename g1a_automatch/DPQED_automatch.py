@@ -1668,7 +1668,7 @@ class FilterDialog(QtWidgets.QDialog):
         self.cell_px.setMaximumWidth(90)
         self.cell_px.setToolTip('Agreement levels (px): consistent points where the top detectors agree in cells '
                                 'of this size, and a final pick from each level. auto: each job\'s own (new jobs: by '
-                                'sensor, HS 12, 24 px, the rest 64, 128)')
+                                'sensor, HS 12, 24 px, MV 24, 48, the rest 64, 128)')
         self.final_points = QtWidgets.QSpinBox()
         self.final_points.setRange(0, 1000)
         self.final_points.setValue(int(settings.value('filter_final_points', 24) or 24))
@@ -3351,7 +3351,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self.cell_px.setToolTip('Agreement levels (px, e.g. 64, 128): cells of each size (64: 8 x 8 in a 512 px window); a '
                                 'cell counts where the top detectors agree, its best keypoint is kept '
                                 '(RIVAL_CONSISTENT), and the final points are picked only among these. auto: by sensor '
-                                '(HS 12, 24 px: 9 % lower truth RMSE than 24 px alone in HS jobs; the rest 64, 128). '
+                                '(HS 12, 24 px: 9 % lower truth RMSE than 24 px alone in HS jobs; MV 24, 48; the '
+                                'rest 64, 128). '
                                 '0: off')
         hf = QtWidgets.QHBoxLayout()
         hf.addWidget(QtWidgets.QLabel('agreement cells'))
