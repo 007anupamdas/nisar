@@ -118,8 +118,11 @@ with 3 agreeing: over 98 server truth jobs (2027-01-01) 3 agreeing of 10 gave
 no lower, with far fewer points and truth points reached. Agreement cells: HS
 12 and 24 px (12 px: 9 % lower truth RMSE than 24 px in 12 of 16 HS jobs), MV
 24 and 48 px (48 px: 2.6 % lower than 96 px; 24 px as good as 48, 12 px no
-better), the others 64 and 128 px: about 1-2 km on the ground, where smaller
-cells stopped helping. A presets file written before takes these cells (its
+better: smaller cells stopped helping below about 1 km on the ground), HV
+12 and 24 px (3.8 / 7.6 km; 12 px 1.1 % lower than 24), ML 12 and 24 px
+(14 / 28 km; 24 px the best tested, 48 / 96 px 1.8 / 3.1 % higher); 64 and
+128 px (the earlier default) were 20-40 km for HV and 75-150 km for ML. Other
+inputs (C3, NISAR) keep 64 and 128. A presets file written before takes these cells (its
 other settings kept). The same RANSAC and sub-cells, so a tier reuses
 what the tiers below it ran. The earlier names still work: *accurate* = fast,
 *most accurate* = medium.
@@ -531,7 +534,7 @@ such cells that agree with them. GUI and run window: *agreement cells* (px);
 `cross --cell-px`.
 
 **Two agreement levels and the no-distortion check.** `cross_cell_px` is a
-list (default `auto`: by sensor, HS 12 and 24 px, MV 24 and 48, the others 64 and 128 px;
+list (default `auto`: by sensor, MV 24 and 48 px, HS / HV / ML 12 and 24, other inputs 64 and 128;
 jobs from before keep the 64 and 128 they were run with; GUI: *agreement
 cells* `auto`): each level gives `RIVAL_CONSISTENT_<band>_<L>px`
 and `RIVAL_FINAL_<band>_<L>px` (24 points), and a no-distortion pick

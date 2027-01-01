@@ -440,11 +440,12 @@ def consistent_points(top: List[Dict], cell_m: float, tol_m: float, need: int,
                               'kept_max_gap_m']).reset_index(drop=True), cells
 
 
-# Per sensor, the agreement cells when a job leaves them to its sensor (cross_cell_px 'auto'), about 1-2 km
-# on the ground where it helped (98 server truth jobs, 2027-01-01): HS 12 and 24 px (180 m pixels; 12 px
-# 9 % lower truth RMSE than 24 px), MV 24 and 48 px (45 m pixels; 48 px 2.6 % lower than 96 px, 24 px as
-# good as 48, smaller no better); the rest CONSISTENT_CELL_PX
-SENSOR_CELL_PX: Dict[str, List[int]] = {'HS': [12, 24], 'MV': [24, 48]}
+# Per sensor, the agreement cells when a job leaves them to its sensor (cross_cell_px 'auto'), small on the
+# ground where it helped (98 server truth jobs, 2027-01-01): HS 12 and 24 px (180 m pixels; 12 px 9 % lower
+# truth RMSE than 24 px), MV 24 and 48 px (45 m pixels; 48 px 2.6 % lower than 96 px, 24 px as good as 48,
+# smaller no better), HV 12 and 24 px (315 m; 12 px 1.1 % lower than 24), ML 12 and 24 px (1.2 km; 24 px the
+# best tested, 48 / 96 px 1.8 / 3.1 % higher); other inputs (C3, NISAR, unknown) CONSISTENT_CELL_PX
+SENSOR_CELL_PX: Dict[str, List[int]] = {'HS': [12, 24], 'MV': [24, 48], 'HV': [12, 24], 'ML': [12, 24]}
 
 
 def sensor_cell_px(sensor: str) -> List[int]:
@@ -1292,8 +1293,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument('--cell-px', type=int, nargs='+', default=None,
                     help=f'agreement levels: cells of these many working pixels where the top detectors must agree, '
                          f'one best point each, and a final pick from each (default the job\'s cross_cell_px; auto '
-                         f'or none: by sensor, HS {" ".join(map(str, SENSOR_CELL_PX["HS"]))}, MV '
-                         f'{" ".join(map(str, SENSOR_CELL_PX["MV"]))}, the others '
+                         f'or none: by sensor, MV {" ".join(map(str, SENSOR_CELL_PX["MV"]))}, HS / HV / ML '
+                         f'{" ".join(map(str, SENSOR_CELL_PX["HS"]))}, other inputs '
                          f'{" ".join(map(str, CONSISTENT_CELL_PX))}; 0: off)')
     ap.add_argument('--final-points', type=int, nargs='+', default=None,
                     help=f'RIVAL_FINAL / RIVAL_BEST_FINAL: one best point per sub-tile of a grid of about this many '

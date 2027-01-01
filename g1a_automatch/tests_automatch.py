@@ -1028,7 +1028,7 @@ def neighbour_filter_check(tmp):
 def cross_defaults_check(tmp):
     """The cross-check's defaults since the 98 truth jobs (2027-01-01): a job
     compares the top 10 configurations with 3 agreeing; its agreement cells
-    'auto', by sensor: HS 12 and 24 px, MV 24 and 48, the others 64 and 128 (from the
+    'auto', by sensor: MV 24 and 48 px, HS / HV / ML 12 and 24, other inputs 64 and 128 (from the
     input's name); a job from before keeps the cells it was run with."""
     import json
     import automatch_cross as X
@@ -1036,16 +1036,17 @@ def cross_defaults_check(tmp):
     dj = J.normalize(dict(J.DEFAULT_JOB))
     out = []
     for name, cells in (('G1A_HS_G_27DEC2026_X_ort.tif', 'auto'), ('G1A_MV_G_27DEC2026_X.tif', 'auto'),
-                        ('G1A_HS_G_27DEC2026_Y.tif', [64, 128]), ('G1A_HV_G_27DEC2026_Z.tif', None)):
+                        ('G1A_HS_G_27DEC2026_Y.tif', [64, 128]), ('G1A_HV_G_27DEC2026_Z.tif', None),
+                        ('G1A_ML_G_27DEC2026_W.tif', 'auto'), ('NISAR_L2_GCOV_scene.h5', 'auto')):
         d = os.path.join(tmp, 'cells_' + name[:-4])
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, 'job_used.json'), 'w', encoding='utf-8') as f:
             json.dump({'input_path': '/maintenance/in/' + name, 'cross_cell_px': cells}, f)
         out.append(X._job_cell_px(d))
     check('cross defaults: a job compares the top 10 with 3 agreeing; its cells auto, by sensor (HS 12 and 24 px, '
-          'MV 24 and 48, the others 64 and 128); a job from before keeps its own',
+          'MV 24 and 48, HV and ML 12 and 24, other inputs 64 and 128); a job from before keeps its own',
           ((dj['cross_top_n'], dj['cross_min_agree'], dj['cross_cell_px']), out, X.cell_levels('auto')),
-          ((10, 3, 'auto'), [[12, 24], [24, 48], [64, 128], [64, 128]], [64, 128]))
+          ((10, 3, 'auto'), [[12, 24], [24, 48], [64, 128], [12, 24], [12, 24], [64, 128]], [64, 128]))
     check('cross defaults: how many must agree when not given: 3, or more than half when fewer than 5 are '
           'compared (never all of 3)',
           [X.auto_agree(n) for n in (2, 3, 4, 5, 10, 20)], [2, 2, 3, 3, 3, 3])
@@ -2198,10 +2199,11 @@ def test_presets(tmp):
           (5, 10, 20, min(30, len(P.SENSORS['MV']['detectors'])), True, True, True, True, (3, 3, 3), True,
            ['fastest', 'fast', 'medium', 'slow']))
     check('presets: the cross-check compares the top 10 of those run (fastest: its 5), 3 agreeing (3 of 10 beat '
-          '3 of the top 5 over 98 truth jobs); agreement cells HS 12 and 24 px, MV 24 and 48, HV 64 and 128',
+          '3 of the top 5 over 98 truth jobs); agreement cells HS 12 and 24 px, MV 24 and 48, HV and ML 12 and 24, C3 64 and 128',
           ((jf['cross_top_n'], ja['cross_top_n'], jm['cross_top_n'], js['cross_top_n']), js['cross_min_agree'],
-           job['cross_cell_px'], jf['cross_cell_px'], pre['HV']['cross_cell_px']),
-          ((5, 10, 10, 10), 3, [12, 24], [24, 48], [64, 128]))
+           job['cross_cell_px'], jf['cross_cell_px'], pre['HV']['cross_cell_px'], pre['ML']['cross_cell_px'],
+           pre['C3']['cross_cell_px']),
+          ((5, 10, 10, 10), 3, [12, 24], [24, 48], [12, 24], [12, 24], [64, 128]))
     import json as _json
     old_file = os.path.join(tmp, 'presets_before.json')
     with open(old_file, 'w', encoding='utf-8') as f:
