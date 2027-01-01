@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band4_points,cross_band4_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1707,cloud,1,2,MV,5.55,5.48,OmniCloudMask,V:/ICIGDev/GPUPOC/output\output1707\CLOUDMASKED\cloud\CLOUD_MASK.tif,0.0548,True,50483,131.6,4.09,373841429,4.09,band4 dog_sosnet + fginn_fm1 lmeds45 win1024_nfauto,105.0,12/17,band4 dog_sosnet + fginn_fm1 lmeds45 win1024_nfauto,105.0,12/17,True

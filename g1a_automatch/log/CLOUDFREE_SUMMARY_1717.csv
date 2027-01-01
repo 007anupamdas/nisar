@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band119_points,cross_band119_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1717,cloud,1,2,HV,39.44,0.28,VNIR tests,V:/ICIGDev/GPUPOC/output\output1717\CLOUDFREE\cloud\CLOUD_MASK.tif,0.0028,True,12822,263.6,0.41,16155261,0.41,band119 dog_hardnet + fginn_fm1 lmeds315 win512_nfauto,194.5,12/16,band119 dog_hardnet + fginn_fm1 lmeds315 win512_nfauto,192.5,12/16,True

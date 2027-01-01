@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band80_points,cross_band80_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1709,cloud,1,2,HV,6.6,5.45,VNIR tests,V:/ICIGDev/GPUPOC/output\output1709\CLOUDFREE\cloud\CLOUD_MASK.tif,0.0545,True,19950,1411.1,9.34,26466353,9.34,band80 imw-lanet-nn-kt0p3 + internal lmeds315 win512_nfauto,331.1,3/6,band80 imw-lanet-nn-kt0p3 + internal lmeds315 win512_nfauto,331.1,3/6,True

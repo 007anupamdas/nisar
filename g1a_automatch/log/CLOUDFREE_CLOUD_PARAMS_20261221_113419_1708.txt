@@ -1,0 +1,21 @@
+made: 2026-12-21 11:54:21
+model: OmniCloudMask
+automatch: automatch 2026.11.06, code 3607fe8a (C:\Users\dqe\PycharmProjects\g1a_automatch)
+image: V:\ICIGDev\GPUPOC\input\dqe\g1a\269715011\input\G1A_HS_G_24NOV2026_261124080540_26112403_SPLC00GTD_02_1.tif
+check: SWIR tests: 1.38 um cirrus ratio above clear by 4 robust sd, thick where brighter than the clear ground at 1.25 um by 3 spreads (and above it at 1.65 um); no size limit (every pixel on its own)
+radiance_scale: 0.001
+pixel_m: 180.0
+thick_pct: 0.76
+thin_pct: 0.32
+shadow_pct: 0.0
+cloud_pct: 1.08
+method: swir
+test_cirrus_pct: 0.32
+test_bright_pct: 0.76
+cirrus_ratio_clear: 0.0761
+sensor: HS
+band_choice: SWIR tests: 1.38 um cirrus ratio above clear by 4 robust sd, thick where brighter than the clear ground at 1.25 um by 3 spreads (and above it at 1.65 um); no size limit (every pixel on its own)
+masked_classes: thick cloud
+grown_px: 2
+masked_share: 0.0076
+mask_applied: True

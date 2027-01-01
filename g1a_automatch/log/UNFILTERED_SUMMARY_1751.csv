@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band40_points,cross_band40_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1751,none,HS,2728,817.6,,0.0,,,,band40 imw-xfeat-dense + internal magsac180 win512_nfauto,412.2,9/16,True

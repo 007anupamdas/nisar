@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band119_points,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1758,none,HV,246,,0.0,band119 imw-aspanformer + internal magsac315 win512_nfauto,384.5,1/13,band119 imw-aspanformer + internal magsac315 win512_nfauto,384.5,1/13,True

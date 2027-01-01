@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band119_points,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1757,none,HV,0,,0.0,band119 disk_depth + lgm lmeds315 win512_nfauto,6150.5,1/17,band119 disk_depth + lgm lmeds315 win512_nfauto,6150.5,1/17,True

@@ -1,0 +1,2 @@
+job,sensor,channel,set,cell_px,cell_m,agree_min,compared,points,truth_rmse_m,truth_reached,truth_total
+output1757,HV,band119,cross,,25000.0,3,5,0,,,

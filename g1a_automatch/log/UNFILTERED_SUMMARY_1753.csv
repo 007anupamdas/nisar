@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band40_points,cross_band40_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1753,none,HS,1409,467.6,,0.0,,,,band40 imw-liftfeat-nn-kt0p2 + internal magsac180 win512_nfauto,370.9,8/16,True

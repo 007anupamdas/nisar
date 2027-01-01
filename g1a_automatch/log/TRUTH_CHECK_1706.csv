@@ -1,0 +1,6 @@
+run,set,truth_rmse_m,truth_reached,truth_total,truth_file,points
+output1706,best single: sift + smnn0.9,232.8929739353322,7,13,,
+output1706,RIVAL_FINAL_band30_96px,,0,13,268568641_rival_band30-54.csv,30.0
+output1706,RIVAL_FINAL_band30_96px_rigid,,0,13,268568641_rival_band30-54.csv,12.0
+output1706,RIVAL_BEST_FINAL_G1A_HV_G_12NOV2026_261112063017_26111204_SPLC00GTD_02_1_band30,,0,13,268568641_rival_band30-54.csv,30.0
+output1706,RIVAL_CONSISTENT_band30_96px,,0,13,268568641_rival_band30-54.csv,281.0

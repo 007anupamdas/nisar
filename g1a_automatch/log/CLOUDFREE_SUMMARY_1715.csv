@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band50_points,cross_band50_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1715,cloud,1,2,HV,9.49,0.78,VNIR tests,V:/ICIGDev/GPUPOC/output\output1715\CLOUDFREE\cloud\CLOUD_MASK.tif,0.0078,True,40235,233.5,3.45,15206230,3.45,band50 dog_hynet + smnn0.9 magsac315 win512_nfauto,226.4,8/16,band50 imw-aliked-lg-kt0p2 + internal lmeds315 win512_nfauto,225.7,10/16,True

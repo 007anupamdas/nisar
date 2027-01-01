@@ -1,0 +1,2 @@
+job,filters,classes,dilate_px,sensor,cloud_pct,thick_pct,cloud_method,mask,masked_share,cloud_applied,cross_band80_points,cross_band80_rmse_m,cloud_rejected_pct,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1710,cloud,1,2,HV,39.22,0.39,VNIR tests,V:/ICIGDev/GPUPOC/output\output1710\CLOUDFREE\cloud\CLOUD_MASK.tif,0.0039,True,36842,201.4,0.5,19567197,0.5,band80 disk_depth + ada magsac315 win512_nfauto,100.5,4/6,band80 imw-liftfeat-nn-kt0p3 + internal lmeds315 win512_nfauto,100.2,4/6,True

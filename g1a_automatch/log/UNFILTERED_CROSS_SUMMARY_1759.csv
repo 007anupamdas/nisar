@@ -1,0 +1,2 @@
+channel,chosen_by,top_n,min_agree,keep_per_cell,cell_km,tolerance_m,cells_with_matches,cells_kept,kept_share,reliable,points,configs
+band40,agreement with the other configurations,5,3,3,25.0,472.5,162,0,0.0,False,0,disk_epipolar nn lmeds315 win512_nfauto | imw-gim-roma internal lmeds315 win512_nfauto | dog_tfeat ada lmeds315 win512_nfauto | hessian mnn lmeds315 win512_nfauto | imw-xoftr internal lmeds315 win512_nfauto
