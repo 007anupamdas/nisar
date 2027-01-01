@@ -110,8 +110,15 @@ the methods under 1 s per window (median over the sensor's truth jobs), ranked
 by accuracy (the mean per-job percentile of truth RMSE × (truth points /
 reached)², over MV 38, HS 19, HV 12 truth jobs up to 1121). ML uses the HS
 list, C3 the MV list. *fastest* — top 5,
-3 agreeing; *fast* — top 10, 3 agreeing; *medium* — top 20, 4 agreeing;
-*slow* — all 30, 4 agreeing. The same RANSAC and sub-cells, so a tier reuses
+3 agreeing; *fast* — top 10, 3 agreeing; *medium* — top 20 run, the top 10
+of them compared, 3 agreeing; *slow* — all 30 run, the top 10 compared, 3
+agreeing. The cross-check compares at most 10 detectors (`CROSS_COMPARED`)
+with 3 agreeing: over 98 server truth jobs (2027-01-01) 3 agreeing of 10 gave
+1.7 % lower truth RMSE than 3 of the top 5 (HV 3.6 %), and 4-7 agreeing of 10
+no lower, with far fewer points and truth points reached. Agreement cells: HS
+12 and 24 px (12 px: 9 % lower truth RMSE than 24 px in 12 of 16 HS jobs), the
+others 64 and 128 px. A presets file written before takes these cells (its
+other settings kept). The same RANSAC and sub-cells, so a tier reuses
 what the tiers below it ran. The earlier names still work: *accurate* = fast,
 *most accurate* = medium.
 
@@ -297,7 +304,8 @@ agreement level), `..._<band>_<L>px.csv` per level, `..._<L>px_rigid.csv` and
 already starts with it).
 
 **Run auto** climbs the ranked list: top 3 with 2 agreeing; if that fails,
-top 5 with 3; then top 10 with 5; then top 20 with 5. All in the output folder:
+top 5 with 3; then top 10 with 3; then top 20 (the top 10 of them compared)
+with 3. All in the output folder:
 each step adds the next detectors down the list (the ones run before are
 reused there) and its results replace the step before's. A step passes when
 the cross-check is reliable and the final points fill 80 % of the sub-tiles at
@@ -362,7 +370,7 @@ deviation above 3 x the image's noise). New jobs leave such matches out
 everywhere (`interior_filter`, on by default; `INTERIOR_MASK_<band>.tif`
 in the job folder). For finished jobs, workstation or server: Tools →
 **Filter points…**, or `python automatch_job.py filter <job | folder of jobs>
-[--jobs 1064-1069 | --jobs log\OUR_JOBS.txt] [--no-cloud] [--no-interior] [--edge-px 4] [--top 5 --min-agree 3]
+[--jobs 1064-1069 | --jobs log\OUR_JOBS.txt] [--no-cloud] [--no-interior] [--edge-px 4] [--top 10 --min-agree 3]
 [--cell-px 64 128] [--final-points 24] --share-local V:\ --share-server /maintenance/`
 — cloud and interior masks, the job scored again into `<job>/FILTERED/`
 (ranking, consistent points per agreement level, final and rigid picks, the
@@ -391,6 +399,14 @@ and so does a newer truth ranking or manifest in the job. `--no-report`
 (the *report* box unticked) skips REPORT/ (look vectors of every RIVAL
 file: slow for 100 jobs); a later run with it makes only the report. The
 log gives each job's time and how long the rest will take.
+
+**Workstation runs** take the same commands (and dialogs), pointed at the
+workstation's output folder: no share mapping, and no `--jobs` needed on your
+own disk (every finished run in the folder and one level below it is taken;
+`--jobs 268697011` picks by the digits ending a folder's name). An earlier run
+window run split into `fastest` / `fast` / `medium` subfolders: point at that
+run's folder, its subfolders are found. A run without a truth file gets the
+point sets and counts, no truth scores (or `--truth-folder`).
 
 Inputs deleted from the share take their truth files with them: with
 `--truth-folder <a folder here>` (the dialog's *Truth folder*; also for
@@ -513,7 +529,9 @@ such cells that agree with them. GUI and run window: *agreement cells* (px);
 `cross --cell-px`.
 
 **Two agreement levels and the no-distortion check.** `cross_cell_px` is a
-list (default 64 and 128 px): each level gives `RIVAL_CONSISTENT_<band>_<L>px`
+list (default `auto`: by sensor, HS 12 and 24 px, the others 64 and 128 px;
+jobs from before keep the 64 and 128 they were run with; GUI: *agreement
+cells* `auto`): each level gives `RIVAL_CONSISTENT_<band>_<L>px`
 and `RIVAL_FINAL_<band>_<L>px` (24 points), and a no-distortion pick
 `RIVAL_FINAL_<band>_<L>px_rigid` -- only the points that fit one offset for the
 whole scene (within 2 x the tolerance; CROSS_SUMMARY gives the offset and the
@@ -760,7 +778,7 @@ A job that ran without cloud masking need not be matched again:
 ```bash
 python automatch_job.py cloudfilter <job folder | folder of jobs> [--jobs 335-366]
     [--method auto|vnir|ir|swir|omnicloudmask|csmask] [--classes 1] [--dilate 2] [--device cuda:0]
-    [--share-local V:\ --share-server /maintenance/] [--top 5 --min-agree 3]
+    [--share-local V:\ --share-server /maintenance/] [--top 10 --min-agree 3]
 ```
 
 The cloud mask of the job's input is made with the job's own cloud settings
@@ -1104,8 +1122,8 @@ accepted). The best single configuration gets the same:
 
 A single configuration can be consistently wrong: many matches on the wrong
 ground pass its own RANSAC and chip consensus. After every run, and after
-compare, the top `cross_top_n` configurations (default 5, one per detector)
-are checked against each other:
+compare, the top `cross_top_n` configurations (default 10 since 2027-01-01,
+one per detector; 5 before) are checked against each other:
 
 - **Choosing the top N:** with ground truth they follow `TRUTH_RANKING.csv`.
   Without it, they are the configurations that agree most with all the
@@ -1114,7 +1132,8 @@ are checked against each other:
 - **Agreement per cell:** the scene is cut into `cross_cell_km` cells
   (default 25 km). In each cell every top configuration with matches gives
   its median offset. The cell counts when `cross_min_agree` of them (default
-  more than half) lie within 1.5 × the RANSAC threshold (3 px by default) of
+  3; 0: 3, or more than half when fewer than 5 are compared) lie within 1.5 ×
+  the RANSAC threshold (3 px by default) of
   their common median. The chip-consensus tolerance is not used, because
   jobs set it loosely (job 364: 31.5 km) and then nothing would be filtered.
 - **The least distorted per cell:** of the configurations that agree in a

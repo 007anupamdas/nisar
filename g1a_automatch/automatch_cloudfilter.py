@@ -229,7 +229,7 @@ def _settings(kinds, overrides, classes, dilate_px, cross, mask_path, interior_o
     def opt_int(v):
         return None if v is None else int(v)
     w = {'v': FILTER_V, 'kinds': list(kinds), 'truth_csv': truth_csv or '',
-         'cross': {'top_n': int(c.get('top_n', 5)), 'min_agree': int(c.get('min_agree', 0)),
+         'cross': {'top_n': int(c.get('top_n', 10)), 'min_agree': int(c.get('min_agree', 3)),
                    'cell_km': float(c.get('cell_km', 25.0)),
                    'cell_px': None if c.get('cell_px') is None else X.cell_levels(c['cell_px']),
                    'final_points': opt_int(c.get('final_points')), 'rank_by': c.get('rank_by') or 'auto',
@@ -369,8 +369,8 @@ def filter_job(job_dir: str, overrides: Optional[Dict] = None, classes=None, dil
                 if isinstance(df, pd.DataFrame):
                     df.to_csv(os.path.join(out, fname), index=False)
         c = dict(cross or {})
-        if int(c.get('top_n', 5)) >= 2:
-            xr = X.run(job_dir, int(c.get('top_n', 5)), int(c.get('min_agree', 0)), float(c.get('cell_km', 25.0)),
+        if int(c.get('top_n', 10)) >= 2:
+            xr = X.run(job_dir, int(c.get('top_n', 10)), int(c.get('min_agree', 3)), float(c.get('cell_km', 25.0)),
                        truth_csv=truth_csv, working_crs=crs, quiet=True, out_dir=out,
                        max_points=X._job_max_points(job_dir),
                        ranking_csv=os.path.join(out, 'TRUTH_RANKING.csv'),
@@ -480,7 +480,7 @@ def main(argv: Optional[List[str]] = None, kinds=('cloud',)) -> int:
     ap.add_argument('--share-local', default='', help="where the server's share is mounted here, e.g. V:\\")
     ap.add_argument('--share-server', default='', help='the same share on the server, e.g. /maintenance/')
     ap.add_argument('--truth-folder', default='', help="a folder of truth files here: a job whose own truth file is gone (or that names none) takes its own from it, by its input's file name or request ID, its band first")
-    ap.add_argument('--top', type=int, default=5, help='cross-check: configurations compared (0: off)')
+    ap.add_argument('--top', type=int, default=10, help='cross-check: configurations compared (default 10; 0: off)')
     ap.add_argument('--min-agree', type=int, default=3, help='cross-check: how many must agree')
     ap.add_argument('--cell-km', type=float, default=25.0)
     ap.add_argument('--cell-px', type=int, nargs='+', default=None,

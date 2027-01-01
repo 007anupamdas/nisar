@@ -209,7 +209,8 @@ class RunWindow(QtWidgets.QMainWindow):
         self.mode = QtWidgets.QComboBox()
         self.mode.addItems(list(P.RUN_MODES))
         self.mode.setToolTip('Detectors ranked by truth accuracy per sensor: fastest runs the top 5 (3 agreeing), '
-                             'fast the top 10 (3 agreeing), medium the top 20 (4 agreeing). No slow tier. The same '
+                             'fast the top 10 (3 agreeing), medium the top 20 (the top 10 of them compared, 3 agreeing). '
+                             'No slow tier. The same '
                              'RANSAC and sub-cells: in one output folder a tier reuses the detectors the tiers below '
                              'it ran')
         self.mode.setCurrentText(run_mode(self.settings.value('mode', 'fast') or 'fast'))
@@ -306,7 +307,8 @@ class RunWindow(QtWidgets.QMainWindow):
                                  'queued with each run')
         self.auto_max.valueChanged.connect(self._auto_label)
         self.btn_auto.setToolTip('Down the ranked list: top 3 with 2 agreeing; if that fails, top 5 with 3 agreeing; '
-                                 'then top 10 with 5; then top 20 with 5 -- as far as the limit beside it (8: top 3, '
+                                 'then top 10 with 3; then top 20 (the top 10 of them compared) with 3 -- as far as '
+                                 'the limit beside it (8: top 3, '
                                  '5, then 8). A step passes when the cross-check is '
                                  'reliable and the final points fill 80 % of the sub-tiles. All in the output folder: '
                                  'each step only adds the next detectors (the ones run are reused) and its results '
@@ -459,6 +461,9 @@ class RunWindow(QtWidgets.QMainWindow):
                 self.top_n.setValue(int(p.get('top_n', 5) or 5))
                 self.agree.setValue(int(p.get('agree', 3) or 3))
                 self.subcell.setText(', '.join(str(int(v)) for v in (p.get('subcell_px') or []) if int(v) > 0))
+                cells = p.get('cross_cell_px') or [0]          # the sensor's own (HS 12, 24 px)
+                self.cell_px.setText(', '.join(str(int(v)) for v in (cells if isinstance(cells, (list, tuple))
+                                                                     else [cells])))
                 self._shown_sensor, self._shown_mode = s, m
             self.summary.setText(f'<b>{s} preset, {m}</b> ({P.BASIS})<br>' + P.describe(p).replace('\n', '<br>'))
         else:
@@ -511,8 +516,8 @@ class RunWindow(QtWidgets.QMainWindow):
         return P.auto_name(n, k), self.job('medium', '', (n, k))
 
     def run_auto(self):
-        """The auto ladder down the ranked list (P.auto_steps: top 3 / 2 agreeing, then top 5 / 3, top 10 / 5,
-        top 20 / 5, as far as the limit set), each only when the one before failed (P.step_passes); all in
+        """The auto ladder down the ranked list (P.auto_steps: top 3 / 2 agreeing, then top 5 / 3, top 10 / 3,
+        top 20 / 3 (the top 10 compared), as far as the limit set), each only when the one before failed (P.step_passes); all in
         the output folder, each step adding the next detectors."""
         if self.proc is not None:
             return

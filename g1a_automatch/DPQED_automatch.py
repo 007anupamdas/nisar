@@ -1660,14 +1660,15 @@ class FilterDialog(QtWidgets.QDialog):
         # the cross-check on the filtered matches: consistent points, final picks, RIVAL files
         self.top = QtWidgets.QSpinBox()
         self.top.setRange(2, 40)
-        self.top.setValue(int(settings.value('filter_top', 5) or 5))
+        self.top.setValue(int(settings.value('filter_top_n', 10) or 10))     # 10 compared since 2027-01-01
         self.agree = QtWidgets.QSpinBox()
         self.agree.setRange(1, 40)
         self.agree.setValue(int(settings.value('filter_agree', 3) or 3))
-        self.cell_px = QtWidgets.QLineEdit(settings.value('filter_cell_px', '64, 128') or '64, 128')
+        self.cell_px = QtWidgets.QLineEdit(settings.value('filter_cell_px', 'auto') or 'auto')
         self.cell_px.setMaximumWidth(90)
         self.cell_px.setToolTip('Agreement levels (px): consistent points where the top detectors agree in cells '
-                                'of this size, and a final pick from each level')
+                                'of this size, and a final pick from each level. auto: each job\'s own (new jobs: by '
+                                'sensor, HS 12, 24 px, the rest 64, 128)')
         self.final_points = QtWidgets.QSpinBox()
         self.final_points.setRange(0, 1000)
         self.final_points.setValue(int(settings.value('filter_final_points', 24) or 24))
@@ -1742,7 +1743,7 @@ class FilterDialog(QtWidgets.QDialog):
         except ValueError:
             QtWidgets.QMessageBox.warning(self, 'Filter', 'Agreement cells: numbers in pixels, e.g. 64, 128')
             return
-        for key, v in (('filter_top', self.top.value()), ('filter_agree', self.agree.value()),
+        for key, v in (('filter_top_n', self.top.value()), ('filter_agree', self.agree.value()),
                        ('filter_cell_px', self.cell_px.text()), ('filter_final_points', self.final_points.value()),
                        ('filter_blind', 'true' if self.blind.isChecked() else 'false'),
                        ('filter_agree_levels', self.agree_levels.text().strip()),
@@ -1769,8 +1770,9 @@ class FilterDialog(QtWidgets.QDialog):
         a = ['filter', self.folder.text().strip(), '--edge-px', f'{self.edge.value():g}',
              '--top', str(self.top.value()), '--min-agree', str(self.agree.value()),
              '--final-points', str(self.final_points.value())]
-        lv = X.cell_levels(self.cell_px.text())
-        a += ['--cell-px'] + [str(v) for v in (lv or [0])]
+        if self.cell_px.text().strip().lower() not in ('auto', ''):      # auto: each job's own
+            lv = X.cell_levels(self.cell_px.text())
+            a += ['--cell-px'] + [str(v) for v in (lv or [0])]
         if self.blind.isChecked():
             a += ['--rank-by', 'agreement']
         try:
@@ -2043,11 +2045,11 @@ class BenchDialog(QtWidgets.QDialog):
         f.addRow(self.cross_on)
         self.top = QtWidgets.QSpinBox()
         self.top.setRange(2, 30)
-        self.top.setValue(max(2, int(defaults.get('cross_top_n') or 5)))
+        self.top.setValue(max(2, int(defaults.get('cross_top_n') or 10)))
         self.agree = QtWidgets.QSpinBox()
         self.agree.setRange(0, 30)
-        self.agree.setSpecialValueText('more than half')
-        self.agree.setValue(int(defaults.get('cross_min_agree') or 0))
+        self.agree.setSpecialValueText('auto (3)')
+        self.agree.setValue(int(defaults.get('cross_min_agree') or 3))
         self.keep = QtWidgets.QSpinBox()
         self.keep.setRange(1, 30)
         self.keep.setValue(int(defaults.get('cross_keep_per_cell') or 3))
@@ -3295,7 +3297,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
                                   'the matches where most of them agree: RIVAL_CROSS_<channel>.csv.')
         self.cross_agree = QtWidgets.QSpinBox()
         self.cross_agree.setRange(0, 30)
-        self.cross_agree.setSpecialValueText('more than half')
+        self.cross_agree.setSpecialValueText('auto (3)')
         self.cross_cell = QtWidgets.QDoubleSpinBox()
         self.cross_cell.setRange(1, 500)
         self.cross_cell.setSuffix(' km')
@@ -3344,11 +3346,13 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self.interior_skip.setToolTip('A window at least this featureless (open water, uniform ground) is not matched '
                                       'at all: it would only give wrong matches the filter leaves out later. 0: off')
         self.interior_on.toggled.connect(self.interior_skip.setEnabled)
-        self.cell_px = QtWidgets.QLineEdit('64, 128')
+        self.cell_px = QtWidgets.QLineEdit('auto')
         self.cell_px.setMaximumWidth(90)
         self.cell_px.setToolTip('Agreement levels (px, e.g. 64, 128): cells of each size (64: 8 x 8 in a 512 px window); a '
                                 'cell counts where the top detectors agree, its best keypoint is kept '
-                                '(RIVAL_CONSISTENT), and the final points are picked only among these. 0: off')
+                                '(RIVAL_CONSISTENT), and the final points are picked only among these. auto: by sensor '
+                                '(HS 12, 24 px: 9 % lower truth RMSE than 24 px alone in HS jobs; the rest 64, 128). '
+                                '0: off')
         hf = QtWidgets.QHBoxLayout()
         hf.addWidget(QtWidgets.QLabel('agreement cells'))
         hf.addWidget(self.cell_px)
@@ -3745,15 +3749,15 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         self.gcp_path.setText(j['manual_gcp_csv'])
         self.truth_path.setText(j.get('truth_csv') or '')
         self.truth_radius.setValue(float(j.get('truth_radius_m') or 5000) / 1000.0)
-        self.cross_top.setValue(int(j.get('cross_top_n', 5) or 0))
+        self.cross_top.setValue(int(j.get('cross_top_n', 10) or 0))
         self.cross_agree.setValue(int(j.get('cross_min_agree') or 0))
         self.cross_cell.setValue(float(j.get('cross_cell_km') or 25.0))
         self.cross_keep.setValue(int(j.get('cross_keep_per_cell') or 3))
         self.cross_max.setValue(int(500 if j.get('cross_max_points') is None else j['cross_max_points']))
         self.final_points.setValue(int(24 if j.get('final_points') is None else j['final_points']))
         cv = j.get('cross_cell_px')
-        self.cell_px.setText(', '.join(str(v) for v in (cv if isinstance(cv, (list, tuple)) else [cv]))
-                             if cv not in (None, '') else '64, 128')
+        self.cell_px.setText('auto' if cv in (None, '') or (isinstance(cv, str) and cv.strip().lower() == 'auto')
+                             else ', '.join(str(v) for v in (cv if isinstance(cv, (list, tuple)) else [cv])))
         self.interior_on.setChecked(bool(True if j.get('interior_filter') is None else j['interior_filter']))
         self.interior_edge.setValue(float(j.get('interior_edge_px') or 4.0))
         self.interior_skip.setValue(int(round(100 * float(j.get('interior_skip_share', 0.9) or 0))))
@@ -3882,7 +3886,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             'cross_keep_per_cell': self.cross_keep.value(),
             'cross_max_points': self.cross_max.value(),
             'final_points': self.final_points.value(),
-            'cross_cell_px': parse_int_list(self.cell_px.text(), 'agreement cells') or [0],
+            'cross_cell_px': ('auto' if self.cell_px.text().strip().lower() == 'auto'
+                              else parse_int_list(self.cell_px.text(), 'agreement cells') or [0]),
             'interior_filter': self.interior_on.isChecked(),
             'interior_edge_px': self.interior_edge.value(),
             'interior_skip_share': round(self.interior_skip.value() / 100.0, 2),

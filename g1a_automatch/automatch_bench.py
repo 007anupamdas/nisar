@@ -41,7 +41,7 @@ runs (--recompute redoes it).
 
     python automatch_job.py bench <folder of job outputs> [<another folder> ...] [--out <folder>]
                                  [--jobs 335-366] [--success-px 3]
-                                 [--top 5 --min-agree 0 --keep 3 --cell-km 25]   # the cross-check
+                                 [--top 10 --min-agree 0 --keep 3 --cell-km 25]   # the cross-check
 
 With --cloud-free every job used is also scored without its matches on
 cloud (automatch_cloudfilter: the cloud method by the job's sensor, results
@@ -705,8 +705,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                                                "are not opened")
     ap.add_argument('--success-px', type=float, default=3.0, help='success: half the truth points within this (px)')
     ap.add_argument('--recompute', action='store_true', help='measure the scenes again (SCENE_INFO.json)')
-    ap.add_argument('--top', type=int, default=5, help='cross-check: configurations compared, one per detector')
-    ap.add_argument('--min-agree', type=int, default=0, help='cross-check: how many must agree (0: more than half)')
+    ap.add_argument('--top', type=int, default=10, help='cross-check: configurations compared, one per detector')
+    ap.add_argument('--min-agree', type=int, default=0, help='cross-check: how many must agree (default: 3, or more '
+                                                             'than half when fewer than 5 are compared)')
     ap.add_argument('--keep', type=int, default=3, help='cross-check: agreeing configurations kept per cell')
     ap.add_argument('--cell-km', type=float, default=25.0, help='cross-check: cell size')
     ap.add_argument('--tolerance-m', type=float, default=None, help='cross-check: tolerance (default 1.5 x RANSAC '

@@ -57,10 +57,14 @@ INFO_KEYS = ('note', 'band_hint', 'top_n', 'agree')   # read by the window
 # reached)^2 (a detector's best variant per job). A tier runs the first top_n:
 # fastest the top 5, fast the top 10, medium the top 20, slow all of them.
 # Same RANSAC and sub-cells, so a tier reuses the results of the tiers below it.
+# The cross-check compares the top CROSS_COMPARED of the detectors run (one configuration each), the error
+# where at least 3 agree: over 98 server truth jobs (2027-01-01) 3 agreeing of 10 gave 1.7 % lower truth RMSE
+# than 3 of the top 5 (HV 3.6 %), and more agreeing (4-7 of 10) no lower, with fewer points and truth points reached
+CROSS_COMPARED = 10
 MODES = {'fastest': {'top_n': 5, 'agree': 3},
          'fast': {'top_n': 10, 'agree': 3},
-         'medium': {'top_n': 20, 'agree': 4},
-         'slow': {'top_n': 30, 'agree': 4}}
+         'medium': {'top_n': 20, 'agree': 3},
+         'slow': {'top_n': 30, 'agree': 3}}
 MODE_ALIASES = {'accurate': 'fast', 'most accurate': 'medium'}      # the earlier names
 # The run window offers the tiers up to medium (the top 20 of the ranked list): no slow
 # tier; its tiers and auto steps all run in the output folder, each adding the next
@@ -70,7 +74,7 @@ RUN_MODES = ('fastest', 'fast', 'medium')
 # them to agree; it passes when the cross-check is reliable and the final
 # points fill at least AUTO_TILE_SHARE of the sub-tiles (finest level), else
 # the next step runs (the same cache: only the new detectors run).
-AUTO_STEPS = [(3, 2), (5, 3), (10, 5), (20, 5)]       # (top N, K agreeing)
+AUTO_STEPS = [(3, 2), (5, 3), (10, 3), (20, 3)]       # (top N, K agreeing; of the top CROSS_COMPARED)
 AUTO_TILE_SHARE = 0.8
 AUTO_LOW, AUTO_HIGH = 0.8, 0.4                         # rigid share: little / strong distortion (reported)
 
@@ -159,6 +163,9 @@ SENSORS: Dict[str, Dict] = {
            'note': 'HyS-VNIR: 512 px windows; clouds by the VNIR tests.'},
     'HS': {'detectors': ['imw-gim-roma', 'imw-minima-roma', 'disk', 'imw-minima-loftr', 'imw-topicfm', 'dog', 'imw-darkfeat-nn', 'imw-roma', 'imw-xoftr', 'imw-eloftr', 'imw-xfeat-lg', 'imw-dkm', 'imw-lanet-nn', 'sift', 'keynet', 'imw-aliked-lg', 'imw-sfd2-nn', 'imw-liftfeat-nn', 'imw-d2net-nn', 'imw-rdd-nn', 'gftt', 'dedode', 'imw-r2d2-nn', 'imw-rord-nn', 'hessian', 'imw-alike-nn', 'imw-xfeat-dense', 'imw-sp-lg', 'loftr-windoornew', 'imw-sp-nn', 'loftr-windoor', 'imw-aspanformer', 'imw-ripe-nn', 'loftr'],
            'window_sizes': [512], 'band_hint': 'near 1250, 1650 or 2200 nm (e.g. band28), not 1380 / 1900 nm',
+           # 12 px agreement cells: 9 % lower truth RMSE than 24 px (better in 12 of 16 HS jobs; 48 and 96 px no
+           # better), the 98 server truth jobs of 2027-01-01
+           'cross_cell_px': [12, 24],
            'note': 'HyS-SWIR: 512 px windows; clouds by the SWIR tests. RoMa / MINIMA-RoMa reached 16 of 16 truth '
                    'points.'},
     'C3': {'detectors': ['disk', 'imw-xoftr', 'imw-sfd2-nn', 'imw-topicfm', 'imw-liftfeat-nn', 'imw-eloftr', 'imw-dkm', 'dog', 'imw-aliked-lg', 'imw-minima-loftr', 'imw-darkfeat-nn', 'sift', 'imw-xfeat-lg', 'imw-sp-lg', 'loftr', 'hessian', 'gftt', 'imw-lanet-nn', 'imw-xfeat-dense', 'dedode', 'loftr-windoornew', 'imw-sp-nn', 'imw-ripe-nn', 'imw-alike-nn', 'loftr-windoor', 'keynet'],
@@ -232,8 +239,9 @@ BEST_METHOD: Dict[str, Dict] = {
 
 # The ranking the built-in lists come from; a presets file written for an
 # earlier one keeps its own settings but not its detector lists.
-PRESETS_VERSION = '2026-12-21c'
+PRESETS_VERSION = '2027-01-01'
 RANKED_KEYS = ('detectors',)
+RESET_KEYS = ('cross_cell_px',)        # defaults changed since: a presets file from before takes the current ones
 GONE_KEYS = ('fast_detectors', 'slow_detectors')       # no longer used
 LOAD_NOTE = ''
 
@@ -255,11 +263,12 @@ def load(path: Optional[str] = None) -> Dict[str, Dict]:
             if isinstance(v, dict):
                 v = {k: x for k, x in v.items() if k not in GONE_KEYS}
                 if not current and s in SENSORS:          # a sensor of the file's own keeps its list
-                    dropped += [s for k in RANKED_KEYS if k in v and v[k] != out.get(s, {}).get(k)]
-                    v = {k: x for k, x in v.items() if k not in RANKED_KEYS}
+                    dropped += [s for k in RANKED_KEYS + RESET_KEYS if k in v and v[k] != out.get(s, {}).get(k)]
+                    v = {k: x for k, x in v.items() if k not in RANKED_KEYS + RESET_KEYS}
                 out[s] = {**out.get(s, copy.deepcopy(COMMON)), **v}
         if dropped:
-            LOAD_NOTE = (f'{os.path.basename(path)} is from an earlier ranking: its detector lists for '
+            LOAD_NOTE = (f'{os.path.basename(path)} is from an earlier ranking: its detector lists and agreement '
+                         f'cells for '
                          f'{", ".join(sorted(set(dropped)))} are replaced by the current ones ({PRESETS_VERSION}); '
                          f'its other settings are kept. Write it again (Presets file…) to edit the current lists.')
     return out
@@ -714,7 +723,7 @@ def job_for(sensor: str, input_path: str, reference_dir: str, output_dir: str, t
         job['matchers'] = {d: [m] for d, m in bm.get('matchers', {}).items() if d in dets}
     if not job.get('detector_params'):
         job['detector_params'] = {d: v for d, v in bm.get('detector_params', {}).items() if d in dets}
-    job['cross_top_n'] = min(n, len(job['detectors'])) if job['detectors'] else n
+    job['cross_top_n'] = min(n, len(job['detectors']) if job['detectors'] else n, CROSS_COMPARED)
     job['cross_min_agree'] = max(1, min(k, job['cross_top_n']))
     job.update(input_path=input_path, reference_dir=reference_dir, output_dir=output_dir)
     if truth_csv:
@@ -755,13 +764,17 @@ def describe(p: Dict) -> str:
     """A preset in a few lines, for the window."""
     bands = 'yours' + (f" (suggested: {p['band_hint']})" if p.get('band_hint') else '')
     cloud = 'off' if p.get('cloud_mask') in (None, '', 'none') else 'on'
+    n = int(p.get('top_n', 5) or 5)
+    compared = f', the top {CROSS_COMPARED} of them compared' if n > CROSS_COMPARED else ''
+    cells = p.get('cross_cell_px') or []
     return '\n'.join([
-        f"Detectors (ranked; the first {p.get('top_n', 5)} run, the error where {p.get('agree', 3)} agree): "
+        f"Detectors (ranked; the first {n} run{compared}, the error where {p.get('agree', 3)} agree): "
         f"{', '.join(p.get('detectors') or [])}",
         f"Window: {', '.join(str(w) for w in p.get('window_sizes') or [])} px    Band(s): {bands}    "
         f"RANSAC: {', '.join(p.get('ransac_methods') or [])}    Sub-cells: "
         f"{', '.join(str(s) for s in p.get('subcell_px') or []) or 'off'}",
-        f"Points for RIVAL: {p.get('cross_max_points')}    Clouds: {cloud}",
+        f"Points for RIVAL: {p.get('cross_max_points')}    Agreement cells: "
+        f"{', '.join(str(c) for c in cells) or 'off'} px    Clouds: {cloud}",
         p.get('note', '')])
 
 

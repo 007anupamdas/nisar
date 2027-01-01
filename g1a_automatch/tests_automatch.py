@@ -1025,6 +1025,32 @@ def neighbour_filter_check(tmp):
           (True, 100))
 
 
+def cross_defaults_check(tmp):
+    """The cross-check's defaults since the 98 truth jobs (2027-01-01): a job
+    compares the top 10 configurations with 3 agreeing; its agreement cells
+    'auto', by sensor: HS 12 and 24 px, the others 64 and 128 (from the
+    input's name); a job from before keeps the cells it was run with."""
+    import json
+    import automatch_cross as X
+    import automatch_job as J
+    dj = J.normalize(dict(J.DEFAULT_JOB))
+    out = []
+    for name, cells in (('G1A_HS_G_27DEC2026_X_ort.tif', 'auto'), ('G1A_MV_G_27DEC2026_X.tif', 'auto'),
+                        ('G1A_HS_G_27DEC2026_Y.tif', [64, 128]), ('G1A_HV_G_27DEC2026_Z.tif', None)):
+        d = os.path.join(tmp, 'cells_' + name[:-4])
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'job_used.json'), 'w', encoding='utf-8') as f:
+            json.dump({'input_path': '/maintenance/in/' + name, 'cross_cell_px': cells}, f)
+        out.append(X._job_cell_px(d))
+    check('cross defaults: a job compares the top 10 with 3 agreeing; its cells auto, by sensor (HS 12 and 24 px, '
+          'the others 64 and 128); a job from before keeps its own',
+          ((dj['cross_top_n'], dj['cross_min_agree'], dj['cross_cell_px']), out, X.cell_levels('auto')),
+          ((10, 3, 'auto'), [[12, 24], [64, 128], [64, 128], [64, 128]], [64, 128]))
+    check('cross defaults: how many must agree when not given: 3, or more than half when fewer than 5 are '
+          'compared (never all of 3)',
+          [X.auto_agree(n) for n in (2, 3, 4, 5, 10, 20)], [2, 2, 3, 3, 3, 3])
+
+
 def our_jobs_file_check(tmp):
     """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
     jobs share the output folder): the 96 jobs with ground truth above 1000,
@@ -2152,7 +2178,7 @@ def test_presets(tmp):
           (['C3', 'HS', 'HV', 'ML', 'MV'], []))
     job, note = P.job_for('HS', '/d/G1A_HS_x.tif', '/ref', '/out', '/t/pts_band28.csv', presets=pre)
     n = J.normalize(job)
-    check('presets: an HS job: its detectors and window, truth decides range and band, all GPUs, cross-check 3 of 5',
+    check('presets: an HS job: its detectors and window, truth decides range and band, all GPUs, cross-check 3 of 10',
           (n['detectors'][:2], n['window_sizes'], n['max_error_from_truth'], n['channels_from_truth'], n['device'],
            n['cross_top_n'], n['cross_min_agree'], 'note' in job, bool(note), 'top_n' in job),
           (P.SENSORS['HS']['detectors'][:2], [512], True, True, 'all', 10, 3, False, True, False))
@@ -2169,8 +2195,28 @@ def test_presets(tmp):
            jf['ransac_methods'] == js['ransac_methods'], jf['subcell_px'] == js['subcell_px'],
            (jf['cross_min_agree'], ja['cross_min_agree'], jm['cross_min_agree']), jo['detectors'] == jm['detectors'],
            list(P.MODES)),
-          (5, 10, 20, min(30, len(P.SENSORS['MV']['detectors'])), True, True, True, True, (3, 3, 4), True,
+          (5, 10, 20, min(30, len(P.SENSORS['MV']['detectors'])), True, True, True, True, (3, 3, 3), True,
            ['fastest', 'fast', 'medium', 'slow']))
+    check('presets: the cross-check compares the top 10 of those run (fastest: its 5), 3 agreeing (3 of 10 beat '
+          '3 of the top 5 over 98 truth jobs); HS agreement cells 12 and 24 px, the others 64 and 128',
+          ((jf['cross_top_n'], ja['cross_top_n'], jm['cross_top_n'], js['cross_top_n']), js['cross_min_agree'],
+           job['cross_cell_px'], jf['cross_cell_px'], pre['HV']['cross_cell_px']),
+          ((5, 10, 10, 10), 3, [12, 24], [64, 128], [64, 128]))
+    import json as _json
+    old_file = os.path.join(tmp, 'presets_before.json')
+    with open(old_file, 'w', encoding='utf-8') as f:
+        _json.dump({'_version': '2026-12-21c', 'HS': {'cross_cell_px': [64, 128], 'cross_max_points': 300}}, f)
+    cur_file = os.path.join(tmp, 'presets_now.json')
+    with open(cur_file, 'w', encoding='utf-8') as f:
+        _json.dump({'_version': P.PRESETS_VERSION, 'HS': {'cross_cell_px': [16, 32]}}, f)
+    old_pre, note_old = P.load(old_file), P.LOAD_NOTE
+    cur_pre = P.load(cur_file)
+    P.load('')
+    check('presets file written before the new defaults: it takes HS\'s 12 and 24 px cells (said), keeps its other '
+          'settings; a file written now keeps its own cells',
+          (old_pre['HS']['cross_cell_px'], old_pre['HS']['cross_max_points'], 'agreement cells' in note_old,
+           cur_pre['HS']['cross_cell_px']),
+          ([12, 24], 300, True, [16, 32]))
     import pandas as _pd
     cs = os.path.join(tmp, 'auto_cs')
     os.makedirs(cs, exist_ok=True)
@@ -2269,14 +2315,14 @@ def test_presets(tmp):
                 {'reliable': False, 'final_tiles_64px': 24, 'final_tiles_ok_64px': 24}):
         _pd.DataFrame([row]).to_csv(os.path.join(cs, 'CROSS_SUMMARY.csv'), index=False)
         passes.append(P.step_passes(cs)[0])
-    check('presets auto ladder: top 3/2, 5/3, 10/5, 20/5; a step passes when reliable and 80 % of the sub-tiles '
-          '(finest level) have a final point',
+    check('presets auto ladder: top 3/2, 5/3, 10/3, 20/3 (of the top 10); a step passes when reliable and 80 % of '
+          'the sub-tiles (finest level) have a final point',
           (P.AUTO_STEPS, passes, P.auto_step_name(2)),
-          ([(3, 2), (5, 3), (10, 5), (20, 5)], [True, False, False], 'auto_top10_agree5'))
-    check('presets auto ladder up to a limit: 8 -> top 3, 5, then 8 with the cut step\'s 5 agreeing; 4 -> 3, 4; '
+          ([(3, 2), (5, 3), (10, 3), (20, 3)], [True, False, False], 'auto_top10_agree3'))
+    check('presets auto ladder up to a limit: 8 -> top 3, 5, then 8 with the cut step\'s 3 agreeing; 4 -> 3, 4; '
           '20 (and more: no slow) the whole ladder',
-          (P.auto_steps(8), P.auto_steps(4), P.auto_steps(20), P.auto_steps(40), P.auto_name(8, 5)),
-          ([(3, 2), (5, 3), (8, 5)], [(3, 2), (4, 3)], P.AUTO_STEPS, P.AUTO_STEPS, 'auto_top8_agree5'))
+          (P.auto_steps(8), P.auto_steps(4), P.auto_steps(20), P.auto_steps(40), P.auto_name(8, 3)),
+          ([(3, 2), (5, 3), (8, 3)], [(3, 2), (4, 3)], P.AUTO_STEPS, P.AUTO_STEPS, 'auto_top8_agree3'))
     import pandas as _pd2
     tw = os.path.join(tmp, 'pts_band4.csv')
     _pd2.DataFrame({'In_X': [514000.0, 509000.0], 'In_Y': [1616000.0, 1603000.0], 'Ref_X': [500000.0, 500000.0],
@@ -2332,6 +2378,7 @@ def test_gui_run(tmp):
     w = G.RunWindow(st)
     w.input.edit.setText('/data/G1A_HS_20260101_L1.tif')
     shown = w.summary.text()
+    hs_cells = w.cell_px.text()
     w.input.edit.setText('/data/scene.tif')
     unknown = w.summary.text()
     w.sensor.setCurrentText('MV')
@@ -2339,6 +2386,8 @@ def test_gui_run(tmp):
           'top X / top Y fields follow the sensor',
           ('HS preset' in shown and 'imw-minima-roma' in shown, 'choose it' in unknown, 'MV preset' in w.summary.text(),
            w.top_n.value(), w.agree.value()), (True, True, True, 10, 3))
+    check('run window: the agreement cells follow the sensor (HS 12, 24 px; MV 64, 128)',
+          (hs_cells, w.cell_px.text()), ('12, 24', '64, 128'))
     w.top_n.setValue(2)
     w.agree.setValue(2)
     data = os.path.join(tmp, 'synth')
@@ -2511,8 +2560,8 @@ def test_gui_run(tmp):
     w.auto_max.setValue(20)
     check('run window: auto climbs only up to the limit set beside it (8: top 3, 5, then 8), queued with each run',
           (lab8, steps8, name8, job8['cross_top_n'] <= 8, job8['cross_min_agree'], f8['auto_max'], restored),
-          ('Run auto (top 3 → 5 → 8)', [(3, 2), (5, 3), (8, 5)], 'auto_top8_agree5', True,
-           min(5, job8['cross_top_n']), 8, (5, 'Run auto (top 3 → 5)')))
+          ('Run auto (top 3 → 5 → 8)', [(3, 2), (5, 3), (8, 3)], 'auto_top8_agree3', True,
+           min(3, job8['cross_top_n']), 8, (5, 'Run auto (top 3 → 5)')))
     fq = w.fields()
     saved_wq = list(w._wq)
     w._wq = [{'what': 'Run', 'fields': dict(fq, output=os.path.join(tmp, 'pq_a'))},
@@ -3488,9 +3537,13 @@ def test_gui_dialog():
         fd_.cell_px.setText('64')
         fd_.final_points.setValue(30)
         fa = fd_.args()
-        check('gui filter: the consistent-points settings go to the filter (levels, refined points, top / agree)',
-              (fa[fa.index('--cell-px') + 1], fa[fa.index('--final-points') + 1], fa[fa.index('--top') + 1]),
-              ('64', '30', '5'))
+        fd_.cell_px.setText('auto')
+        fa_auto = fd_.args()
+        check('gui filter: the consistent-points settings go to the filter (levels, refined points, top 10 by '
+              'default / agree); cells auto: each job\'s own (no --cell-px)',
+              (fa[fa.index('--cell-px') + 1], fa[fa.index('--final-points') + 1], fa[fa.index('--top') + 1],
+               '--cell-px' in fa_auto),
+              ('64', '30', '10', False))
         fd_.close()
         pd_.close()
         w._show_truth({'event': 'truth', 'n_truth': 3, 'files': {}, 'top': [
@@ -8194,6 +8247,7 @@ def main():
         our_jobs_file_check(tmp)
         deleted_truth_check(tmp)
         neighbour_filter_check(tmp)
+        cross_defaults_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

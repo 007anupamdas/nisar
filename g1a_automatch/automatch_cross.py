@@ -440,9 +440,28 @@ def consistent_points(top: List[Dict], cell_m: float, tol_m: float, need: int,
                               'kept_max_gap_m']).reset_index(drop=True), cells
 
 
+# Per sensor, the agreement cells when a job leaves them to its sensor (cross_cell_px 'auto'): HS 12 and
+# 24 px (12 px: 9 % lower truth RMSE than 24 px in HS jobs, 98 server truth jobs, 2027-01-01); the rest
+# CONSISTENT_CELL_PX
+SENSOR_CELL_PX: Dict[str, List[int]] = {'HS': [12, 24]}
+
+
+def sensor_cell_px(sensor: str) -> List[int]:
+    """The agreement cells of a sensor (MV / HS / HV / ML): SENSOR_CELL_PX, else CONSISTENT_CELL_PX."""
+    return list(SENSOR_CELL_PX.get(str(sensor or '').upper().rstrip('?'), CONSISTENT_CELL_PX))
+
+
+def auto_agree(top_n: int) -> int:
+    """How many must agree when not given (min_agree 0): 3, or more than half when
+    fewer than 5 are compared (3 of 10 and of 5, 2 of 3): 3 agreeing of 10 was as
+    accurate as 4-7 of 10 over 98 server truth jobs, with far more points."""
+    return min(3, max(2, int(top_n) // 2 + 1))
+
+
 def cell_levels(v) -> List[int]:
-    """cross_cell_px as a list of levels: 64 -> [64]; [64, 128]; '64, 128'; 0 / [] -> []."""
-    if v is None:
+    """cross_cell_px as a list of levels: 64 -> [64]; [64, 128]; '64, 128'; 0 / [] -> []; None or
+    'auto' (by sensor, resolved by the job: _job_cell_px) -> CONSISTENT_CELL_PX."""
+    if v is None or (isinstance(v, str) and v.strip().lower() == 'auto'):
         return list(CONSISTENT_CELL_PX)
     if isinstance(v, str):
         v = [x for x in re.split(r'[,\s;]+', v.strip()) if x]
@@ -452,13 +471,24 @@ def cell_levels(v) -> List[int]:
 
 
 def _job_cell_px(d: str) -> List[int]:
-    """The job's cross_cell_px (job_used.json) as levels, else CONSISTENT_CELL_PX."""
+    """The job's cross_cell_px (job_used.json) as levels; 'auto' (or none): its
+    sensor's (sensor_cell_px: HS 12 and 24 px, the rest CONSISTENT_CELL_PX),
+    from its input's name (else its pixel size)."""
+    job: Dict = {}
     try:
         import json
         with open(os.path.join(d, 'job_used.json'), encoding='utf-8') as f:
-            v = json.load(f).get('cross_cell_px')
+            job = json.load(f)
     except (OSError, ValueError):
-        v = None
+        pass
+    v = job.get('cross_cell_px')
+    if v is None or (isinstance(v, str) and v.strip().lower() == 'auto'):
+        try:
+            import automatch_bench as B
+            import automatch_truth as T
+            return sensor_cell_px(B.sensor_of(str(job.get('input_path') or ''), T.job_resolution(d)))
+        except Exception:
+            return list(CONSISTENT_CELL_PX)
     return cell_levels(v)
 
 
@@ -560,7 +590,7 @@ def best_finals(output_dir: str, crs: Optional[str] = None, final_points: Option
                         for p in sorted(_glob.glob(os.path.join(output_dir, 'RIVAL_BEST_*.csv')))) if o]
 
 
-def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25.0,
+def run(output_dir: str, top_n: int = 10, min_agree: int = 0, cell_km: float = 25.0,
         tol_m: Optional[float] = None, truth_csv: str = '', working_crs: Optional[str] = None,
         cfgs: Optional[List[Dict]] = None, quiet: bool = False, keep: int = KEEP_PER_CELL,
         out_dir: Optional[str] = None, ranking_csv: Optional[str] = None,
@@ -604,7 +634,7 @@ def run(output_dir: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25
     ranking = pd.read_csv(rank_path) if os.path.exists(rank_path) and rank_by != 'agreement' else None
     truth_csv = truth_csv or job_truth_csv(output_dir)
     truth = T.truth_in_crs(T.load_truth(truth_csv), crs) if truth_csv else None
-    need = min_agree if min_agree > 0 else max(2, top_n // 2 + 1)
+    need = min_agree if min_agree > 0 else auto_agree(top_n)
     final_points = _job_final_points(output_dir) if final_points is None else int(final_points)
     cell_px = _job_cell_px(output_dir) if cell_px is None else cell_levels(cell_px)
     res_m = float(T.job_resolution(output_dir) or 10.0)
@@ -896,7 +926,7 @@ def from_truth_points(points_csv: str, ranking_csv: str, top_n: int = 5, min_agr
                 break
         if len(top) < 2:
             continue
-        need = min(min_agree if min_agree > 0 else max(2, top_n // 2 + 1), len(top))
+        need = min(min_agree if min_agree > 0 else auto_agree(top_n), len(top))
         if tol_m:
             tol = float(tol_m)
         else:
@@ -1154,7 +1184,7 @@ def _job_max_points(d: str) -> int:
         return MAX_FINAL_POINTS
 
 
-def cross_job(d: str, job: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25.0,
+def cross_job(d: str, job: str, top_n: int = 10, min_agree: int = 0, cell_km: float = 25.0,
               tol_m: Optional[float] = None, truth_csv: str = '', recompute: bool = False,
               keep: int = KEEP_PER_CELL, max_points: Optional[int] = None,
               final_points: Optional[int] = None, cell_px=None, rank_by: str = 'auto',
@@ -1222,7 +1252,7 @@ def cross_job(d: str, job: str, top_n: int = 5, min_agree: int = 0, cell_km: flo
     return rows
 
 
-def batch(parent: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25.0,
+def batch(parent: str, top_n: int = 10, min_agree: int = 0, cell_km: float = 25.0,
           tol_m: Optional[float] = None, truth_csv: str = '', jobs: str = '', recompute: bool = False,
           keep: int = KEEP_PER_CELL, max_points: Optional[int] = None, final_points: Optional[int] = None,
           cell_px=None, rank_by: str = 'auto', agree_levels=None, agree_top: Optional[int] = None) -> int:
@@ -1254,11 +1284,14 @@ def batch(parent: str, top_n: int = 5, min_agree: int = 0, cell_km: float = 25.0
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description='Keep the matches several of the best configurations agree on')
     ap.add_argument('output_dir')
-    ap.add_argument('--top', type=int, default=5, help='configurations compared, one per detector (default 5)')
-    ap.add_argument('--min-agree', type=int, default=0, help='how many must agree in a cell (default: more than half)')
+    ap.add_argument('--top', type=int, default=10, help='configurations compared, one per detector (default 10: '
+                                                          '3 agreeing of 10 beat 3 of the top 5 over 98 truth jobs)')
+    ap.add_argument('--min-agree', type=int, default=0, help='how many must agree in a cell (default: 3, or more '
+                                                             'than half when fewer than 5 are compared)')
     ap.add_argument('--cell-px', type=int, nargs='+', default=None,
                     help=f'agreement levels: cells of these many working pixels where the top detectors must agree, '
-                         f'one best point each, and a final pick from each (default the job\'s cross_cell_px, else '
+                         f'one best point each, and a final pick from each (default the job\'s cross_cell_px; auto '
+                         f'or none: by sensor, HS {" ".join(map(str, SENSOR_CELL_PX["HS"]))}, the others '
                          f'{" ".join(map(str, CONSISTENT_CELL_PX))}; 0: off)')
     ap.add_argument('--final-points', type=int, nargs='+', default=None,
                     help=f'RIVAL_FINAL / RIVAL_BEST_FINAL: one best point per sub-tile of a grid of about this many '

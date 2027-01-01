@@ -970,14 +970,17 @@ DEFAULT_JOB: Dict = {
     'truth_csv': '',             # RIVAL CSV of manually measured points (In/Ref lon/lat)
     'truth_radius_m': 5000,      # tool points this close to a truth point estimate its error
     # Cross-check: keep the matches that several of the best configurations agree on
-    'cross_top_n': 5,            # configurations compared, one per detector (0 = off)
-    'cross_min_agree': 0,        # how many must agree in a cell; 0 = more than half
+    'cross_top_n': 10,           # configurations compared, one per detector (0 = off); 3 agreeing of 10 gave
+                                 # 1.7 % lower truth RMSE than 3 of the top 5 over 98 server truth jobs (2027-01-01)
+    'cross_min_agree': 3,        # how many must agree in a cell (0: 3, or more than half of fewer than 5);
+                                 # 4-7 of 10: no more accurate
     'cross_cell_km': 25.0,       # cell size of the comparison
     'cross_keep_per_cell': 3,    # of those agreeing in a cell, the least distorted kept
     'cross_max_points': 500,     # RIVAL_DENSE_<channel>.csv: this many agreed points over what has matches (0: off)
-    'cross_cell_px': [64, 128],  # agreement levels, RIVAL_CONSISTENT / RIVAL_FINAL_<channel>_<L>px.csv: cells of L working px (8 x 8 in a 512 px
+    'cross_cell_px': 'auto',     # agreement levels, RIVAL_CONSISTENT / RIVAL_FINAL_<channel>_<L>px.csv: cells of L working px (8 x 8 in a 512 px
                                  # window) where the top detectors must agree; the best keypoint of each is kept,
-                                 # and RIVAL_FINAL / RIVAL_BEST_FINAL pick only among these (0: off)
+                                 # and RIVAL_FINAL / RIVAL_BEST_FINAL pick only among these (0: off); auto: by
+                                 # sensor, HS 12 and 24 px, the rest 64 and 128 (automatch_cross.sensor_cell_px)
     'final_points': 24,          # RIVAL_FINAL_<channel>.csv: one best point per sub-tile of a grid of this many
                                  # over the scene; a tile on water / cloud / featureless ground fails (FINAL_TILES_*)
     'interior_filter': True,     # leave out matches inside featureless areas (water bodies, uniform blobs);

@@ -113,7 +113,7 @@ def redo_final(run: str, truth_csv: str, res: Dict, crs: str) -> List[str]:
         with open(jp, 'w', encoding='utf-8') as f:
             json.dump(job, f, indent=2)
     done = J.refresh_after_compare(run, res)
-    top = int(job.get('cross_top_n') or 5)
+    top = int(job.get('cross_top_n') or 10)
     if top >= 2:
         X.run(run, top, int(job.get('cross_min_agree') or 0), float(job.get('cross_cell_km') or 25.0),
               truth_csv=truth_csv, working_crs=crs, keep=int(job.get('cross_keep_per_cell') or 3),
