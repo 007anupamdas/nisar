@@ -420,7 +420,7 @@ class TruthFolder:
             # (truth/<product or request ID>/pts_band4.csv)
             subs = [x for x in os.path.relpath(d, root).replace('\\', '/').split('/') if x not in ('', '.')]
             for f in files:
-                if f.lower().endswith(('.csv', '.txt')):
+                if f.lower().endswith(('.csv', '.txt', '.dat')):
                     p = os.path.join(d, f)
                     for k in dict.fromkeys([_truth_key(f)] + [_truth_key(x) for x in subs] + [x.lower() for x in subs]):
                         self.by_key.setdefault(k, []).append(p)

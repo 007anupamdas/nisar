@@ -896,6 +896,17 @@ its footprints reach the scene; Pack takes each to the server under
 `reference/<its name>` (only the references within reach, as for
 `reference_dir`) and points the settings there.
 
+**NISAR: no distortion.** `consensus_model: auto` (the default) takes
+`constant` for a NISAR input: every chip must agree with the one most common
+error (the NISAR rule), no error surface; the log says so. Choose `surface`
+to allow distortion. A NISAR product name (~90 characters) is shortened in
+cache paths (its first 40 characters and a hash): it came three times into a
+cache path of 320 characters, past Windows' 260, and the amplitude raster
+could not be written (job of 2027-01-01). Names up to 80 characters, G1A's
+among them, stay as they were, with their caches. Each worker writes the
+amplitude raster under its own partial name, so two workers, or a partial
+file left by a run that died, no longer stop it.
+
 **A tif chosen itself** gets its metadata from its own folder only (not the
 folder above or beside it): .txt / .xml files named after the product (its
 G1A ID, or the tif's name). A generic name such as `BAND_META.txt` counts only
@@ -939,8 +950,9 @@ a field:
   written to `raw_matches_*/COARSE_FIELD_pair###.csv`.
 - **Search margin per window** grows by how much the offset changes between
   the window's centre and its corners.
-- **Chip consistency against a surface** (`consensus_model: surface`, the
-  default). Chips are compared with a robust smooth surface through all chips'
+- **Chip consistency against a surface** (`consensus_model: surface`, what
+  `auto`, the default, takes for every input but NISAR; NISAR takes
+  `constant`: no distortion). Chips are compared with a robust smooth surface through all chips'
   errors (`consensus_surface`: auto picks affine / bilinear / quadratic /
   biquadratic from the chip count), with a tolerance that adapts to how well
   the surface fits, and against their neighbours when it cannot fit closely.
@@ -1059,6 +1071,12 @@ choosing between variants.
 
 Give the manually measured points (a RIVAL CSV such as `manual_pts_rival.csv`:
 `In_X … In_Lon, In_Lat, Ref_Lon, Ref_Lat`) as **Ground truth CSV** (`truth_csv`).
+A manual GCP list without a header row (the NISAR team's `truth.dat`) is read
+too: per line, tab- or space-separated, id, line, pixel, line, pixel, the
+input point's northing, easting, latitude, longitude, the reference point's
+line, pixel, northing, easting, latitude, longitude, then height, two more
+numbers, the reference chip and Y / N (rows marked N are left out). The
+truth folder finds `.dat` files as it finds `.csv` and `.txt`.
 After the run, **every configuration each detector ran** -- detector variant ×
 matcher × matcher setting × RANSAC setting, not only the one the consensus
 picked -- is scored against it:

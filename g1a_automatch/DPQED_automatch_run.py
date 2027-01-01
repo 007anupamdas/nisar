@@ -180,7 +180,7 @@ class RunWindow(QtWidgets.QMainWindow):
         self.reference = PathRow(True, 'Reference folder (L8)')
         self.reference_c1 = PathRow(True, 'C1 reference folder (Indian region)')
         self.output = PathRow(True, 'Output folder')
-        self.truth = PathRow(False, 'Ground truth (optional)', 'CSV (*.csv);;All files (*)')
+        self.truth = PathRow(False, 'Ground truth (optional)', 'Truth (*.csv *.dat *.txt);;All files (*)')
         self.weights = PathRow(True, 'Weights folder (optional)')
         self.cache = PathRow(True, 'Cache folder (optional)')
         self.cache.setToolTip('Where references, pairs, the cloud mask and detector results are kept and reused '

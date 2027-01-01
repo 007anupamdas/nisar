@@ -993,7 +993,7 @@ DEFAULT_JOB: Dict = {
     'consensus_mode_bin_px': 0.5,
     'min_inliers_per_chip': 6,
     'min_surviving_chips': 1,
-    'consensus_model': 'surface',   # surface | constant | none (see README)
+    'consensus_model': 'auto',   # auto (NISAR: constant, no distortion; else surface) | surface | constant | none
     'consensus_surface': 'auto',    # auto | affine | bilinear | quadratic | biquadratic
     'manual_gcp_csv': '',
 
@@ -1069,15 +1069,43 @@ def unknown_key_note(key: str) -> str:
     return f'setting {key!r} is not used by this version (automatch {AUTOMATCH_VERSION}), ignored -- {why}'
 
 
-def product_folder(input_path: str) -> str:
+def short_name(name: str, limit: int = 80) -> str:
+    """automatch_engine.short_name (here without loading the engine): a name up to
+    limit characters as it is, a longer one (NISAR products, ~90) its first 40 and a
+    hash of the whole, so cache paths stay within Windows' 260 characters."""
+    name = str(name or '')
+    if len(name) <= limit:
+        return name
+    import hashlib
+    return name[:40].rstrip('_-. ') + '_' + hashlib.sha1(name.encode('utf-8')).hexdigest()[:8]
+
+
+def product_folder_name(input_path: str) -> str:
     """'<input folder>_<input file stem>' (the folder left out when the file
-    name already starts with it): the product's own cache subfolder."""
+    name already starts with it), however long."""
     p = str(input_path or '').replace('\\', '/').rstrip('/')
     if not p:
         return ''
     stem = os.path.splitext(os.path.basename(p))[0]
     folder = os.path.basename(os.path.dirname(p))
     return stem if not folder or stem.startswith(folder) else f'{folder}_{stem}'
+
+
+def product_folder(input_path: str) -> str:
+    """The product's own cache subfolder: product_folder_name, a long one shortened (short_name)."""
+    return short_name(product_folder_name(input_path))
+
+
+def is_nisar_input(path: str) -> bool:
+    """A NISAR scene: an .h5 file, a folder holding one, or a NISAR_ name (a server path not reachable here)."""
+    p = str(path or '').rstrip('/\\')
+    low = p.lower()
+    if low.endswith(('.h5', '.hdf5', '.he5')) or os.path.basename(low.replace('\\', '/')).startswith('nisar_'):
+        return True
+    if os.path.isdir(p):
+        import glob
+        return bool(glob.glob(os.path.join(p, '*.h5')) or glob.glob(os.path.join(p, '*.hdf5')))
+    return False
 
 
 def normalize(job: Dict) -> Dict:
@@ -1105,10 +1133,17 @@ def normalize(job: Dict) -> Dict:
             out[k] = copy.deepcopy(job[k])
     if out.get('temp_per_product') and out['temp_dir'] and out.get('input_path'):
         prod = product_folder(out['input_path'])           # once: a saved job already ends in it
-        if prod and os.path.basename(os.path.normpath(out['temp_dir'])) != prod:
+        base = os.path.basename(os.path.normpath(out['temp_dir']))
+        long_name = product_folder_name(out['input_path'])
+        if prod and base == long_name != prod:             # saved with the long name (before 2027-01-01)
+            out['temp_dir'] = os.path.join(os.path.dirname(os.path.normpath(out['temp_dir'])), prod)
+        elif prod and base != prod:
             out['temp_dir'] = os.path.join(out['temp_dir'], prod)
     if not out['temp_dir'] and out['output_dir']:
         out['temp_dir'] = os.path.join(out['output_dir'], '_cache')
+    if str(out.get('consensus_model') or 'auto').lower() == 'auto':
+        # NISAR: no distortion -- the chips agree with the most common error (the NISAR rule); else a surface
+        out['consensus_model'] = 'constant' if is_nisar_input(out.get('input_path') or '') else 'surface'
     for k in ('window_sizes', 'num_features', 'detectors', 'smnn_thresholds',
               'ransac_methods', 'ransac_thresholds_px', 'ransac_thresholds_m', 'ransac_confidences'):
         if not isinstance(out[k], list):
@@ -1520,7 +1555,7 @@ def preflight(job: Dict, check_weights: bool = True) -> Dict:
         except Exception as e:
             errors.append(f"truth_csv: {type(e).__name__}: {e}")
     if job['consensus_model'] not in ('surface', 'constant', 'none'):
-        errors.append(f"consensus_model must be surface, constant or none (got {job['consensus_model']!r})")
+        errors.append(f"consensus_model must be auto, surface, constant or none (got {job['consensus_model']!r})")
     if job['consensus_surface'] not in ('auto', 'affine', 'bilinear', 'quadratic', 'biquadratic'):
         errors.append(f"consensus_surface must be auto, affine, bilinear, quadratic or biquadratic "
                       f"(got {job['consensus_surface']!r})")
@@ -1838,7 +1873,9 @@ def _config_for(job: Dict, win: int, nf: Optional[int], res: float, out_dir: str
 # Job keys that cannot change what the matcher computes for a sweep point.
 # Settings added after results were saved: in the fingerprint only when changed from these
 # defaults, so earlier results still resume
-_KEY_ONLY_IF_CHANGED = {'cloud_max_share': 0.9, 'cloud_ir_snow': True}
+# settings added since: in a run's fingerprint only when set, so the runs made before are still reused
+_KEY_ONLY_IF_CHANGED = {'cloud_max_share': 0.9, 'cloud_ir_snow': True, 'reference_dir_copol': '',
+                        'reference_dir_crosspol': ''}
 _RESULT_NEUTRAL_KEYS = {'output_dir', 'temp_dir', 'resume', 'debug', 'rival_max_points_per_chip',
                         'device', 'cloud_device',        # the same results on either GPU: resume across them
                         'save_match_images', 'weights_cache_dir', 'truth_csv', 'truth_radius_m',
@@ -2390,7 +2427,9 @@ def run_job(job: Dict) -> Dict:
         manifest = run_sharded(job, gpus, out_root)
         return _finish_job(job, out_root, scene, manifest, t_job)
     print(f'[Job] {scene.name}: {len(sweep)} sweep point(s), working resolution {res} m, '
-          f'RANSAC thresholds {job["ransac_thresholds_m"] or [t * res for t in job["ransac_thresholds_px"]]} m')
+          f'RANSAC thresholds {job["ransac_thresholds_m"] or [t * res for t in job["ransac_thresholds_px"]]} m'
+          + ('; chip consistency constant (NISAR: no distortion, the most common error)'
+             if getattr(scene, 'kind', '') == 'nisar' and job['consensus_model'] == 'constant' else ''))
 
     manifest = []
     rival_dir = os.path.join(out_root, 'rival')

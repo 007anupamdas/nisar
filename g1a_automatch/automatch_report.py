@@ -594,7 +594,8 @@ def manual_stats(truth_csv: str, frame: str = 'grid') -> Dict:
     import numpy as np
     import pandas as pd
     import automatch_rival as R
-    t = pd.read_csv(truth_csv, encoding='utf-8-sig')
+    import automatch_truth as T
+    t = T.read_truth_table(truth_csv)       # a RIVAL CSV, or a manual GCP list without a header row
     cols = {c.lower().replace(' ', '_'): c for c in t.columns}
 
     def col(name):

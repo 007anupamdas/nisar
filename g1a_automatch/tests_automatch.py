@@ -1127,6 +1127,117 @@ def nisar_pol_refs_check(tmp):
           (True, True, '/srv/x/reference/S1_VV', '/srv/x/reference/S1_VH'))
 
 
+def nisar_run_fixes_check(tmp):
+    """A NISAR run on the workstation (job of 2027-01-01): its product name
+    (91 characters, three times in a cache path: 319, past Windows' 260)
+    shortened in cache paths, G1A names left as they are; the amplitude
+    raster written by two workers at once, or over a partial file a run left,
+    still comes out whole; NISAR's chips agree with one error (no distortion)
+    unless chosen otherwise; the runs made before keep their fingerprints; a
+    manual GCP list without a header row (the NISAR team's truth.dat) read as
+    ground truth."""
+    import contextlib
+    import io
+    import subprocess
+    import numpy as np
+    import pandas as pd
+    import rasterio
+    from pyproj import Transformer
+    import automatch_engine as E
+    import automatch_job as J
+    import automatch_report as RP
+    import automatch_truth as T
+    import automatch_truthcheck as TC
+    import synthetic_data as S
+    nisar = 'NISAR_S2_UR_GSLC_039_084_A_015_3700_DHNA_A_20261229T002024_20261229T002101_P00500_M_F_I_001'
+    g1a = 'G1A_MV_G_17DEC2026_261217045239_26121706_SPLC00GTD_5_1'
+    prod = J.product_folder('V:\\datatransfer\\dpqed\\' + nisar)
+    path = '\\'.join(['C:\\cache', prod, E.short_name(nisar), 'SSARA',
+                       E.short_name(nisar) + f'_HH_amp.tif.{99999}.partial.tif'])
+    check('nisar paths: a 91-character product name shortened in cache paths (its start and a hash; the same in the '
+          'job and the engine), the whole path within Windows\' 260; G1A names as they were',
+          (len(E.short_name(nisar)) <= 49, E.short_name(nisar).startswith(nisar[:30]), E.short_name(nisar) ==
+           J.short_name(nisar), len(path) < 200, E.short_name(g1a), J.product_folder('/in/2610056461/input/' + g1a
+                                                                                         + '.tif')),
+          (True, True, True, True, g1a, 'input_' + g1a))
+    src_dir = os.path.join(tmp, 'dpqed')
+    fresh = J.normalize({'input_path': os.path.join(src_dir, nisar), 'temp_dir': os.path.join(tmp, 'cache'),
+                         'temp_per_product': True, 'output_dir': os.path.join(tmp, 'o0')})
+    saved = J.normalize({'input_path': os.path.join(src_dir, nisar), 'temp_per_product': True,
+                         'temp_dir': os.path.join(tmp, 'cache', 'dpqed_' + nisar), 'output_dir': os.path.join(tmp, 'o0')})
+    check('nisar paths: the per-product cache folder named short; a job saved with the long one (before) gets the '
+          'short one in its place, not under it',
+          (fresh['temp_dir'], saved['temp_dir']),
+          (os.path.join(tmp, 'cache', E.short_name('dpqed_' + nisar)),) * 2)
+    world, wtf = S._world()
+    h5 = S.make_nisar_h5(os.path.join(tmp, 'nisar_fix'), world, wtf)
+    sc = E.InputScene(os.path.dirname(h5), E.PipelineConfig())
+    out = os.path.join(tmp, 'nisar_fix_cache', 'x_HH_amp.tif')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out + '.partial.tif', 'wb') as f:          # what a run that died left, under the old shared name
+        f.write(b'not a tiff')
+    with contextlib.redirect_stdout(io.StringIO()):
+        got = E.NISARH5Reader.amplitude_geotiff(sc.info, 'HH', out)
+    left = [n for n in os.listdir(os.path.dirname(out)) if 'partial' in n]
+    with rasterio.open(got) as src:
+        whole = bool(np.isfinite(src.read(1)).all())
+    out2 = os.path.join(tmp, 'nisar_fix_cache2', 'x_HH_amp.tif')
+    code = ('import sys; sys.path.insert(0, sys.argv[1]); import automatch_engine as E; '
+            'sc = E.InputScene(sys.argv[2], E.PipelineConfig()); '
+            'print(E.NISARH5Reader.amplitude_geotiff(sc.info, "HH", sys.argv[3]))')
+    procs = [subprocess.Popen([sys.executable, '-c', code, HERE, os.path.dirname(h5), out2], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    res = [p_.communicate(timeout=600) + (p_.returncode,) for p_ in procs]
+    with rasterio.open(out2) as src:
+        whole2 = bool(np.isfinite(src.read(1)).all())
+    left2 = [n for n in os.listdir(os.path.dirname(out2)) if 'partial' in n]
+    check('nisar amplitude: written over a partial file a run left (no longer in the way); two workers writing it '
+          'at once both end well, the raster whole, no partial file left',
+          (whole, left, [r[2] for r in res], whole2, left2), (True, [], [0, 0], True, []))
+    jn = J.normalize({'input_path': '/data/' + nisar, 'output_dir': os.path.join(tmp, 'o1')})
+    jg = J.normalize({'input_path': '/data/' + g1a + '.tif', 'output_dir': os.path.join(tmp, 'o2')})
+    js = J.normalize({'input_path': '/data/' + nisar, 'output_dir': os.path.join(tmp, 'o3'),
+                      'consensus_model': 'surface'})
+    blob = J._key_blob(jg, 1024, None)
+    blob_pol = J._key_blob(dict(jg, reference_dir_copol='/r/vv'), 1024, None)
+    check('nisar: chip consistency auto -- NISAR constant (no distortion: the most common error), G1A surface as '
+          'before, a choice kept; the new reference settings not in the fingerprint of runs without them',
+          (jn['consensus_model'], jg['consensus_model'], js['consensus_model'], blob['consensus_model'],
+           'reference_dir_copol' in blob, 'reference_dir_copol' in blob_pol),
+          ('constant', 'surface', 'surface', 'surface', False, True))
+    # a manual GCP list without a header row, as the NISAR team writes it (synthetic points, UTM 43N, 5 m pixels)
+    to_ll = Transformer.from_crs('EPSG:32643', 'EPSG:4326', always_xy=True)
+    lines = []
+    for i, (e, n, de, dn, flag) in enumerate(((427937.5, 2804842.5, 4.8, -8.5, 'Y'), (539872.5, 2836517.5, -5.0, -7.3, 'Y'),
+                                              (662562.5, 2875662.5, -6.0, 8.5, 'Y'), (600972.5, 3108157.5, 900.0, 0.0, 'N'))):
+        lon, lat = to_ll.transform(e, n)
+        rlon, rlat = to_ll.transform(e - de, n - dn)
+        lines.append('\t'.join(f'{v:.10f}' if isinstance(v, float) else str(v) for v in (
+            i, 60000.0 + i, 20000.0 + i, 60000.0 + i, 20000.0 + i, n, e, lat, lon, 60000.0 + i + dn / 5, 20000.0 + i - de / 5,
+            n - dn, e - de, rlat, rlon, -1024.0, 1000.0, 2000.0, 'C1ORT_25N_74E_GBin.img', flag)))
+    dat = os.path.join(tmp, 'nisar_truth', 'truth.dat')
+    os.makedirs(os.path.dirname(dat), exist_ok=True)
+    with open(dat, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    raw = T.read_headerless_gcps(dat)
+    with contextlib.redirect_stdout(io.StringIO()):
+        tr = T.truth_in_crs(T.load_truth(dat), 'EPSG:32643')
+        ms = RP.manual_stats(dat)
+    rival = os.path.join(tmp, 'nisar_truth', 'rival.csv')
+    pd.DataFrame({'In_X': [1.0], 'In_Y': [1.0], 'Ref_X': [2.0], 'Ref_Y': [2.0], 'In_Lon': [74.2], 'In_Lat': [25.3],
+                  'Ref_Lon': [74.2], 'Ref_Lat': [25.3]}).to_csv(rival, index=False)
+    check('truth without a header row (NISAR team\'s truth.dat): input and reference points from their columns, '
+          'the row marked N left out, In - Ref as written; scored, its statistics in the report; a RIVAL CSV read '
+          'as before; found in a truth folder',
+          (len(raw), tr['truth_id'].tolist(), [round(v, 1) for v in tr['dE']], [round(v, 1) for v in tr['dN']],
+           ms.get('n'), T.read_headerless_gcps(rival) is None,
+           TC.TruthFolder(os.path.dirname(dat)).find('/data/truth.h5', []) == dat),
+          (3, [0, 1, 2], [4.8, -5.0, -6.0], [-8.5, -7.3, 8.5], 3, True, True))
+    mj, note = J.max_error_from_truth({'truth_csv': dat, 'max_error_from_truth': True, 'max_expected_error_m': 50000})
+    check('truth without a header row: its band files (none beside it), the search range from it (the 5 km floor)',
+          (J.truth_files_beside(dat), mj['max_expected_error_m'], 'from the truth file' in note), ([dat], 5000.0, True))
+
+
 def our_jobs_file_check(tmp):
     """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
     jobs share the output folder): the 96 jobs with ground truth above 1000,
@@ -8349,6 +8460,7 @@ def main():
         neighbour_filter_check(tmp)
         cross_defaults_check(tmp)
         nisar_pol_refs_check(tmp)
+        nisar_run_fixes_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

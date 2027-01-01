@@ -128,6 +128,60 @@ def _fill_from_xy(lon: pd.Series, lat: pd.Series, x: pd.Series, y: pd.Series,
     return lon, lat, list(want[want].index)
 
 
+def _float(x) -> Optional[float]:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_headerless_gcps(path: str) -> Optional[pd.DataFrame]:
+    """A manual GCP list without a header row (e.g. the NISAR team's truth.dat),
+    per line, tab- or space-separated: id, line, pixel, line, pixel, input
+    northing, easting, latitude, longitude, reference line, pixel, northing,
+    easting, latitude, longitude[, height, ..., reference chip, Y / N] -- as
+    RIVAL's columns (Row, In_X / In_Y, Ref_X / Ref_Y, In_Lon ... Ref_Lat); the
+    rows flagged N left out. None for a file with a header row, or another layout."""
+    try:
+        with open(path, encoding='utf-8-sig', errors='replace') as f:
+            lines = [ln for ln in f if ln.strip() and not ln.lstrip().startswith('#')]
+    except OSError:
+        return None
+    if not lines:
+        return None
+
+    def parse(ln):
+        p = ln.split()
+        v = [_float(x) for x in p[:15]]
+        if len(p) < 15 or any(x is None for x in v):
+            return None
+        if not all(abs(v[i]) <= 90 for i in (7, 13)) or not all(abs(v[i]) <= 180 for i in (8, 14)):
+            return None
+        return p, v
+    if parse(lines[0]) is None:                    # a header row, or something else
+        return None
+    rows = []
+    for ln in lines:
+        got = parse(ln)
+        if got is None:
+            continue
+        p, v = got
+        if len(p) > 15 and p[-1].upper() == 'N':     # not accepted by whoever marked them
+            continue
+        rows.append({'Row': int(v[0]), 'In_X': v[6], 'In_Y': v[5], 'Ref_X': v[12], 'Ref_Y': v[11],
+                     'In_Lon': v[8], 'In_Lat': v[7], 'Ref_Lon': v[14], 'Ref_Lat': v[13],
+                     'In_Line': v[1], 'In_Pixel': v[2], 'Ref_Line': v[9], 'Ref_Pixel': v[10],
+                     'chip': p[18] if len(p) > 18 else ''})
+    return pd.DataFrame(rows) if rows else None
+
+
+def read_truth_table(path: str) -> pd.DataFrame:
+    """A ground-truth file as a table with RIVAL's column names: a RIVAL CSV as it is,
+    or a manual GCP list without a header row (read_headerless_gcps)."""
+    gcps = read_headerless_gcps(path)
+    return gcps if gcps is not None else pd.read_csv(path, encoding='utf-8-sig')
+
+
 def load_truth(path: str, max_error_km: float = MAX_TRUTH_ERROR_KM) -> pd.DataFrame:
     """Manual points: truth_id, in_lon, in_lat, ref_lon, ref_lat.
 
@@ -137,7 +191,7 @@ def load_truth(path: str, max_error_km: float = MAX_TRUTH_ERROR_KM) -> pd.DataFr
     X/Y when the file's other points give the X/Y -> lon/lat mapping; a row
     still incomplete, or with input and reference more than max_error_km
     apart, is left out, with a note naming it."""
-    df = pd.read_csv(path, encoding='utf-8-sig')
+    df = read_truth_table(path)                 # a RIVAL CSV, or a manual GCP list without a header
     df.columns = [str(c).strip() for c in df.columns]
     name = os.path.basename(path)
     missing = [c for c in TRUTH_COLUMNS if c not in df.columns]

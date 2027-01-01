@@ -212,7 +212,7 @@ REF_MODES = ['auto', 'index-shp', 'sidecar', 'degree-tile']
 RESULT_COLS = ['sweep', 'channel', 'detector', 'status', 'truth_rmse_m', 'n_points', 'n_chips', 'mean_dx_m',
                'mean_dy_m', 'dE_min_m', 'dE_max_m', 'dN_min_m', 'dN_max_m', 'affine_rot_deg',
                'affine_resid_rmse_m', 'rmse_x_m', 'rmse_y_m', 'ce90_m', 'rival_csv']
-CONSENSUS_MODELS = ['surface', 'constant', 'none']
+CONSENSUS_MODELS = ['auto', 'surface', 'constant', 'none']
 SURFACE_DEGREES = ['auto', 'affine', 'bilinear', 'quadratic', 'biquadratic']
 MAX_LOG_LINES = 5000
 
@@ -3279,7 +3279,7 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
                                       'that steer the chip consensus. Manually measured RIVAL points go in '
                                       'Ground truth CSV below; leave this empty when choosing a detector.')
         f.addRow('Manual GCP CSV (optional)', self.gcp_path)
-        self.truth_path = PathRow('file', 'CSV (*.csv);;All (*)')
+        self.truth_path = PathRow('file', 'Truth (*.csv *.dat *.txt);;All (*)')   # .dat: GCP lists without a header
         self.truth_path.edit.setToolTip('Manually measured points as a RIVAL CSV (In/Ref lon/lat columns). '
                                         'After the run every detector + matcher is ranked against them '
                                         '(TRUTH_BY_DETECTOR_MATCHER.csv). Evaluation only: it does not '
@@ -3612,8 +3612,9 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         f.addRow('Min surviving chips', self.min_chips)
         self.cons_model = QtWidgets.QComboBox()
         self.cons_model.addItems(CONSENSUS_MODELS)
-        self.cons_model.setToolTip('surface: chips must agree with a smooth error surface (error varies '
-                                   'across the scene); constant: with the most common error; none: keep all')
+        self.cons_model.setToolTip('auto: constant for NISAR (no distortion), else surface. surface: chips must agree '
+                                   'with a smooth error surface (error varies across the scene); constant: with the '
+                                   'most common error; none: keep all')
         f.addRow('Chip consistency', self.cons_model)
         self.cons_surface = QtWidgets.QComboBox()
         self.cons_surface.addItems(SURFACE_DEGREES)

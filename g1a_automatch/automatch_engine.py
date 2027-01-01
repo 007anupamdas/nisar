@@ -776,6 +776,20 @@ def polygon_to_lonlat(poly: Polygon, src_crs) -> Polygon:
 # =============================================================================
 # NISAR H5 / MET READER
 # =============================================================================
+SHORT_NAME_MAX = 80        # longer names are shortened in cache paths (Windows: 260 characters for a whole path)
+
+
+def short_name(name: str, limit: int = SHORT_NAME_MAX) -> str:
+    """A name for cache paths: as it is up to limit characters (G1A products, ~55-70:
+    their caches stay where they are); longer (NISAR, ~90, three times in a cache
+    path, 320 characters on job 1 of 2027) its first 40 characters and a hash of the whole."""
+    name = str(name or '')
+    if len(name) <= limit:
+        return name
+    import hashlib
+    return name[:40].rstrip('_-. ') + '_' + hashlib.sha1(name.encode('utf-8')).hexdigest()[:8]
+
+
 class NISARH5Reader:
     # Kept for backward compatibility; discover_scene() searches all of these.
     GROUP_CANDIDATES = [
@@ -1006,9 +1020,49 @@ class NISARH5Reader:
                 pass
 
         tf, crs = NISARH5Reader.grid_transform(scene_info)
-        tmp = out_path + '.partial.tif'
+        # each process its own partial file: a worker never deletes or renames another's, and a partial
+        # file left by a run that died does not stand in the way (it was one shared name, and one left
+        # unreadable stopped every later attempt: 'delete fails')
+        tmp = f'{out_path}.{os.getpid()}.partial.tif'
         os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
+        for old in (out_path + '.partial.tif',):     # the shared name of earlier versions
+            try:
+                if os.path.exists(old):
+                    os.remove(old)
+            except OSError:
+                pass
         t0 = time.time()
+        try:
+            NISARH5Reader._write_amplitude(scene_info, pol, tmp, tf, crs, block_bytes)
+            if os.path.exists(out_path) and os.path.exists(stamp_path):     # another worker was quicker
+                try:
+                    with open(stamp_path) as fh:
+                        if json.load(fh) == stamp:
+                            print(f'[H5] Reusing amplitude raster {out_path} (written meanwhile by another worker)')
+                            return out_path
+                except (ValueError, OSError):
+                    pass
+            try:
+                os.replace(tmp, out_path)
+            except OSError:                     # Windows: the finished file is open in another worker
+                if not (os.path.exists(out_path) and os.path.exists(stamp_path)):
+                    raise
+                print(f'[H5] Reusing amplitude raster {out_path} (another worker had it open)')
+                return out_path
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+        with open(stamp_path, 'w') as fh:
+            json.dump(stamp, fh)
+        print(f'[H5] {pol} amplitude -> {out_path} ({time.time() - t0:.1f}s)')
+        return out_path
+
+    @staticmethod
+    def _write_amplitude(scene_info: Dict, pol: str, tmp: str, tf, crs, block_bytes: int) -> None:
+        """|z| (GSLC) or sqrt(power) (GCOV) of one pol into the tiled GeoTIFF tmp, block-wise."""
         with hp.File(scene_info['h5_path'], 'r') as f:
             grp = f[scene_info['grid_path']]
             name = NISARH5Reader._dataset_name(pol, scene_info.get('product', 'GSLC'))
@@ -1029,11 +1083,7 @@ class NISARH5Reader:
                     amp = NISARH5Reader._amplitude(ds[r0:r1, :], scene_info.get('product', 'GSLC'))
                     dst.write(amp, 1, window=rasterio.windows.Window(0, r0, W, r1 - r0))
                     report('h5_read', pol=pol, done=r1, total=H)
-        os.replace(tmp, out_path)
-        with open(stamp_path, 'w') as fh:
-            json.dump(stamp, fh)
-        print(f'[H5] {pol} amplitude {W}x{H} -> {out_path} ({time.time() - t0:.1f}s)')
-        return out_path
+        print(f'[H5] {pol} amplitude {W}x{H} written', flush=True)
 
     @staticmethod
     def open_memfile(h5_path: str, pol: str):
@@ -1745,7 +1795,7 @@ class InputScene:
         return d
 
     def cache_dir(self, temp_root: str) -> str:
-        return os.path.join(temp_root, self.name, self.cache_subdir)
+        return os.path.join(temp_root, short_name(self.name), self.cache_subdir)
 
     def identity(self) -> Dict:
         st = os.stat(self.raster_path)
@@ -1756,7 +1806,7 @@ class InputScene:
         if channel not in self.channels:
             raise KeyError(f'{channel} not in {self.name}; available: {self.channels}')
         if self.kind == 'nisar':
-            tif = os.path.join(cache_dir, f'{self.name}_{channel}_amp.tif')
+            tif = os.path.join(cache_dir, f'{short_name(self.name)}_{channel}_amp.tif')
             return NISARH5Reader.amplitude_geotiff(self.info, channel, tif), 1
         over = getattr(self, 'channel_override', None) or {}
         if channel in over:                     # e.g. the band with clouds masked
