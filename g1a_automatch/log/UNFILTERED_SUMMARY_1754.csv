@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band40_points,cross_band40_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1754,none,HV,14690,491.6,,0.0,,,,band40 disk_epipolar + fginn_fm1 lmeds315 win512_nfauto,386.9,11/16,True

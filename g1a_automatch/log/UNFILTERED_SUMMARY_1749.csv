@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band20_points,cross_band20_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1749,none,HS,150798,657.0,,0.0,,,,band20 dedode_L-upright_B-upright + fginn_fm1 lmeds180 win512_nfauto,382.0,13/16,True

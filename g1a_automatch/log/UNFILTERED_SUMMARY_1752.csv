@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band40_points,cross_band40_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1752,none,HS,2013,263.0,,0.0,,,,band40 imw-eloftr + internal magsac180 win512_nfauto,195.0,7/10,True

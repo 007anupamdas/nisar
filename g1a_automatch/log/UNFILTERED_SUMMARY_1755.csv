@@ -1,0 +1,2 @@
+job,filters,sensor,cross_band40_points,cross_band40_rmse_m,matches_checked,rejected_pct,best_before,rmse_before_m,reached_before,best_after,rmse_after_m,reached_after,truth
+output1755,none,HV,301682,684.5,,0.0,,,,band40 imw-aspanformer + internal lmeds315 win512_nfauto,388.5,14/19,True
