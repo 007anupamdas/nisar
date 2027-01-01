@@ -613,7 +613,36 @@ def _summary_records(out_dir: str, job: Dict) -> Dict[Tuple[str, str], Dict]:
     return out
 
 
-JOB_PATH_KEYS = ('input_path', 'reference_dir', 'truth_csv', 'weights_cache_dir', 'manual_gcp_csv', 'cloud_mask_from',
+def reference_dirs(job: Dict) -> List[Tuple[str, str]]:
+    """(setting, folder) of each reference collection the job names: reference_dir,
+    and for NISAR the co-pol (HH, VV) and cross-pol (HV, VH) ones."""
+    return [(k, str(job.get(k))) for k in ('reference_dir', 'reference_dir_copol', 'reference_dir_crosspol')
+            if job.get(k)]
+
+
+def reference_problem(job: Dict) -> str:
+    """'' when the job's references are here: every folder it names, and
+    reference_dir unless both the co- and cross-pol folders are given; else why not."""
+    for key, folder in reference_dirs(job):
+        if not os.path.isdir(folder):
+            return f'{key} not found: {folder!r}'
+    if not job.get('reference_dir') and not (job.get('reference_dir_copol') and job.get('reference_dir_crosspol')):
+        return (f"reference_dir not found: {job.get('reference_dir')!r}"
+                + (' (with one pol folder, the other pols need reference_dir)'
+                   if job.get('reference_dir_copol') or job.get('reference_dir_crosspol') else ''))
+    return ''
+
+
+def refs_label(folder: str) -> str:
+    """A reference folder's tag in file names ('' when none): 'S1_VH' -> 'S1VH'."""
+    if not folder:
+        return ''
+    import automatch_refs as refs
+    return refs.reference_label(folder)
+
+
+JOB_PATH_KEYS = ('input_path', 'reference_dir', 'reference_dir_copol', 'reference_dir_crosspol', 'truth_csv',
+                 'weights_cache_dir', 'manual_gcp_csv', 'cloud_mask_from',
                  'cloud_spectf_vnir', 'cloud_spectf_weights', 'cloud_tiraux_checkpoint', 'cloud_model_dir')
 
 
@@ -888,6 +917,8 @@ DEFAULT_JOB: Dict = {
     'cloud_sweep_spectf_threshold': '0.3-0.7:0.1',  # HS with cloud_spectf_weights: SpecTf thresholds
     'cloud_sweep_spectf_vnir': [],       # the HV image of the same pass for each sweep image ('' where none)
     'reference_dir': '',         # L8_ref / C1 / any RIVAL-readable collection
+    'reference_dir_copol': '',   # NISAR: the co-pol channels (HH, VV) against this collection instead, when set
+    'reference_dir_crosspol': '',  # ... and the cross-pol channels (HV, VH) against this one
     'reference_label': '',       # tag in file names; default from folder name
     'reference_mode': 'auto',    # auto | index-shp | sidecar | degree-tile
     'reference_band': 1,         # band used from multi-band references
@@ -1010,6 +1041,9 @@ JOB_HELP = {
     'auto_bands': 'Pick the N bands with the most fine detail above noise when channels is [] (hyperspectral); 0 = off',
     'auto_bands_range': '[first, last] band auto_bands searches, e.g. [1, 70]; [] = all bands',
     'reference_dir': 'Reference collection (L8_ref, C1, ...) - discovered like DPQED_rival.py',
+    'reference_dir_copol': 'NISAR: reference collection for the co-pol channels (HH, VV); empty: reference_dir',
+    'reference_dir_crosspol': 'NISAR: reference collection for the cross-pol channels (HV, VH); empty: '
+                              'reference_dir',
     'max_expected_error_m': 'Worst-case geolocation error; search buffer for references and coarse alignment',
     'max_error_from_truth': 'With a truth file, take the worst-case error from it (largest error + a third)',
     'coarse_method': 'auto = matcher at coarse resolution, phase correlation if weak',
@@ -1457,8 +1491,9 @@ def preflight(job: Dict, check_weights: bool = True) -> Dict:
 
     if not job['input_path'] or not os.path.exists(job['input_path']):
         errors.append(f"input_path not found: {job['input_path']!r}")
-    if not job['reference_dir'] or not os.path.isdir(job['reference_dir']):
-        errors.append(f"reference_dir not found: {job['reference_dir']!r}")
+    why = reference_problem(job)
+    if why:
+        errors.append(why)
     if not job['output_dir']:
         errors.append('output_dir is empty')
     else:
@@ -1605,32 +1640,36 @@ def preflight(job: Dict, check_weights: bool = True) -> Dict:
         errors.append(f'input unreadable: {type(e).__name__}: {e}')
         scene = None
 
-    # references
-    try:
-        mode = None if job['reference_mode'] in ('', 'auto', None) else job['reference_mode']
-        cat = refs.scan_reference_folder(job['reference_dir'], mode)
-        info['references'] = {'mode': cat['mode'], 'n_rasters': cat['n_rasters'],
-                              'n_footprints': len(cat['footprints']),
-                              'errors': cat['errors'][:10]}
-        if not cat['footprints']:
-            errors.append('no reference footprints could be read')
-        elif scene is not None:
-            from shapely.geometry import Polygon
-            try:
-                foot, src, _ = scene_footprint(job, scene, E, info.get('auto_bands'))
-                grow_deg = job['max_expected_error_m'] / 111000.0
-                grown = foot.buffer(grow_deg)
-                hits = [os.path.basename(p) for p, r in cat['footprints'].items()
-                        if len(r['ring']) >= 3 and grown.intersects(Polygon(r['ring']))]
-                info['footprint_source'] = src
-                info['footprint_bounds'] = [round(v, 4) for v in foot.bounds]
-                info['candidate_references'] = hits[:50]
-                if not hits:
-                    errors.append('no reference footprint lies within max_expected_error_m of the input')
-            except Exception as e:
-                warnings.append(f'footprint check skipped: {type(e).__name__}: {e}')
-    except Exception as e:
-        errors.append(f'reference folder: {type(e).__name__}: {e}')
+    # references: each folder the job names (reference_dir; NISAR: the co- and cross-pol ones)
+    for key, folder in reference_dirs(job):
+        tag = '' if key == 'reference_dir' else key[len('reference_dir'):]     # '', '_copol', '_crosspol'
+        what = key if tag else 'reference folder'
+        try:
+            mode = None if job['reference_mode'] in ('', 'auto', None) else job['reference_mode']
+            cat = refs.scan_reference_folder(folder, mode)
+            info['references' + tag] = {'mode': cat['mode'], 'n_rasters': cat['n_rasters'],
+                                        'n_footprints': len(cat['footprints']),
+                                        'errors': cat['errors'][:10]}
+            if not cat['footprints']:
+                errors.append('no reference footprints could be read' + (f' ({key})' if tag else ''))
+            elif scene is not None:
+                from shapely.geometry import Polygon
+                try:
+                    foot, src, _ = scene_footprint(job, scene, E, info.get('auto_bands'))
+                    grow_deg = job['max_expected_error_m'] / 111000.0
+                    grown = foot.buffer(grow_deg)
+                    hits = [os.path.basename(p) for p, r in cat['footprints'].items()
+                            if len(r['ring']) >= 3 and grown.intersects(Polygon(r['ring']))]
+                    info['footprint_source'] = src
+                    info['footprint_bounds'] = [round(v, 4) for v in foot.bounds]
+                    info['candidate_references' + tag] = hits[:50]
+                    if not hits:
+                        errors.append('no reference footprint lies within max_expected_error_m of the input'
+                                      + (f' ({key})' if tag else ''))
+                except Exception as e:
+                    warnings.append(f'footprint check skipped: {type(e).__name__}: {e}')
+        except Exception as e:
+            errors.append(f'{what}: {type(e).__name__}: {e}')
 
     # detectors
     try:
@@ -1760,6 +1799,9 @@ def _config_for(job: Dict, win: int, nf: Optional[int], res: float, out_dir: str
         subcell_sizes=[(int(px), float(px) * res) for px in job['subcell_px'] if 0 < int(px) < win],
         subcell_keep=int(job['subcell_keep'] or 10),
         reference_dir=job['reference_dir'], reference_label=job['reference_label'],
+        reference_dir_vv=job.get('reference_dir_copol') or '', reference_dir_vh=job.get('reference_dir_crosspol') or '',
+        reference_label_vv=refs_label(job.get('reference_dir_copol') or ''),
+        reference_label_vh=refs_label(job.get('reference_dir_crosspol') or ''),
         reference_mode=None if job['reference_mode'] in ('', 'auto') else job['reference_mode'],
         reference_band=int(job['reference_band']), reference_band_map=job['reference_band_map'] or None,
         reference_fill_values=tuple(job['reference_fill_values'] or ()),

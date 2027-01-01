@@ -3225,6 +3225,19 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
 
         self.ref_path = PathRow('dir')
         f.addRow('Reference folder (L8_ref / C1 / …)', self.ref_path)
+        # NISAR: a reference collection per polarisation (co: HH / VV, cross: HV / VH); empty: the one above
+        self.ref_copol = PathRow('dir')
+        self.ref_copol.edit.setPlaceholderText('NISAR: co-pol (HH, VV) against this folder; empty: the reference folder')
+        self.ref_copol.setToolTip('NISAR: the co-pol channels (HH, VV) are matched against this reference collection '
+                                  '(e.g. a VV or HH mosaic); empty: the reference folder above')
+        f.addRow('Co-pol reference (HH / VV)', self.ref_copol)
+        self.ref_crosspol = PathRow('dir')
+        self.ref_crosspol.edit.setPlaceholderText('NISAR: cross-pol (HV, VH) against this folder; empty: the '
+                                                  'reference folder')
+        self.ref_crosspol.setToolTip('NISAR: the cross-pol channels (HV, VH) are matched against this reference '
+                                     'collection (e.g. a VH or HV mosaic); empty: the reference folder above. With '
+                                     'both set, the reference folder above may stay empty')
+        f.addRow('Cross-pol reference (HV / VH)', self.ref_crosspol)
         self.ref_mode = QtWidgets.QComboBox()
         self.ref_mode.addItems(REF_MODES)
         self.ref_label = QtWidgets.QLineEdit()
@@ -3739,6 +3752,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
         j = {**DEFAULT_JOB, **job}
         self.in_path.setText(j['input_path'])
         self.ref_path.setText(j['reference_dir'])
+        self.ref_copol.setText(j.get('reference_dir_copol') or '')
+        self.ref_crosspol.setText(j.get('reference_dir_crosspol') or '')
         self.ref_mode.setCurrentText(j['reference_mode'] or 'auto')
         self.ref_label.setText(j['reference_label'])
         self.ref_band.setValue(int(j['reference_band']))
@@ -3869,6 +3884,8 @@ class AutoMatchWindow(QtWidgets.QMainWindow):
             'input_path': self.in_path.text(),
             'channels': self.channels.checked(),
             'reference_dir': self.ref_path.text(),
+            'reference_dir_copol': self.ref_copol.text(),
+            'reference_dir_crosspol': self.ref_crosspol.text(),
             'reference_label': self.ref_label.text().strip(),
             'reference_mode': self.ref_mode.currentText(),
             'reference_band': self.ref_band.value(),

@@ -568,6 +568,9 @@ class PipelineConfig:
     # they take precedence over reference_dir for those pols.
     reference_dir_vv: str = ''
     reference_dir_vh: str = ''
+    # their file-name tags (HH_to<tag>): the S1 pipeline's S1VV / S1VH unless given (automatch_job: the folders' names)
+    reference_label_vv: str = ''
+    reference_label_vh: str = ''
 
     output_base_dir: str = './output'
     temp_dir: str = './temp_coregistered'
@@ -6173,9 +6176,9 @@ class AutoMatchPipeline:
         cfg = self.config
         ref_band = (cfg.reference_band_map or {}).get(channel, cfg.reference_band)
         if channel in ('HH', 'VV') and cfg.reference_dir_vv:
-            return cfg.reference_dir_vv, 'S1VV', ref_band
+            return cfg.reference_dir_vv, re.sub(r'[^A-Za-z0-9]', '', cfg.reference_label_vv or '') or 'S1VV', ref_band
         if channel in ('HV', 'VH') and cfg.reference_dir_vh:
-            return cfg.reference_dir_vh, 'S1VH', ref_band
+            return cfg.reference_dir_vh, re.sub(r'[^A-Za-z0-9]', '', cfg.reference_label_vh or '') or 'S1VH', ref_band
         if not cfg.reference_dir:
             raise ValueError(f'No reference folder configured for {channel}')
         label = cfg.reference_label or refs.reference_label(cfg.reference_dir)

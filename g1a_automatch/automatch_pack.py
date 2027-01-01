@@ -284,8 +284,8 @@ def curl_command(input_path: str, code_path: str, url: str, conda_env: str, gpu_
             f'-H "X-User-Name: $(whoami)" -d \'{body}\'')
 
 
-PATH_KEYS = ('input_path', 'reference_dir', 'output_dir', 'temp_dir', 'weights_cache_dir',
-             'truth_csv', 'manual_gcp_csv')
+PATH_KEYS = ('input_path', 'reference_dir', 'reference_dir_copol', 'reference_dir_crosspol', 'output_dir', 'temp_dir',
+             'weights_cache_dir', 'truth_csv', 'manual_gcp_csv')
 # cloud settings that name files on this machine: copied under extra/<key>/ and pointed at there
 EXTRA_FILE_KEYS = (('cloud_mask_from', 'raster'), ('cloud_spectf_vnir', 'raster'), ('cloud_ir_clear', 'raster'),
                    ('cloud_vis_clear', 'raster'), ('cloud_spectf_weights', 'file'),
@@ -344,8 +344,10 @@ def pack(job: Dict, dest: str, server_dir: str, server_weights: str = '', server
     import automatch_refs as refs
     if not job['input_path'] or not os.path.exists(job['input_path']):
         raise FileNotFoundError(f"input_path not found here: {job['input_path']!r}")
-    if not job['reference_dir'] or not os.path.isdir(job['reference_dir']):
-        raise FileNotFoundError(f"reference_dir not found here: {job['reference_dir']!r}")
+    import automatch_job as J
+    why = J.reference_problem(job)                  # reference_dir, and NISAR's co- / cross-pol folders
+    if why:
+        raise FileNotFoundError(why.replace(' not found:', ' not found here:'))
     if not server_dir.startswith('/'):
         raise ValueError(f'--server-dir must be the folder as the server sees it (/maintenance/...), '
                          f'got {server_dir!r}')
@@ -399,25 +401,33 @@ def pack(job: Dict, dest: str, server_dir: str, server_weights: str = '', server
                 plan.append((c, os.path.join(dest, 'input', os.path.basename(c))))
     settings['input_path'] = posixpath.join(server_dir, 'input', name)
 
-    # references: only those the run can use, with their footprint source
-    cat, hits, foot_src = select_references(job)
-    ref_root = os.path.abspath(job['reference_dir'])
-    ref_name = os.path.basename(ref_root.rstrip(os.sep)) or 'reference'
-    ref_dest = os.path.join(dest, 'reference', ref_name)
-    if hits:
-        log('finding the files that go with each selected reference ...')
-    metas = set()
-    for tif in hits:
-        plan.append((tif, os.path.join(ref_dest, os.path.relpath(tif, ref_root))))
-        plan += [(c, os.path.join(ref_dest, os.path.relpath(c, ref_root))) for c in companions(tif)]
-        meta = cat['footprints'][tif].get('meta')
-        if meta:
-            metas.add(meta)
-    for meta in sorted(metas):
-        plan.append((meta, os.path.join(ref_dest, os.path.relpath(meta, ref_root))))
-        if cat['mode'] == refs.REF_MODE_INDEX:          # .shx / .dbf / .prj / .cpg of the index
-            plan += [(c, os.path.join(ref_dest, os.path.relpath(c, ref_root))) for c in companions(meta)]
-    settings['reference_dir'] = posixpath.join(server_dir, 'reference', ref_name)
+    # references: only those the run can use, with their footprint source; each folder the job names
+    # (reference_dir; NISAR: the co- and cross-pol ones) under reference/<its name>
+    taken_names: List[str] = []
+    foot_src = ''
+    for key, folder in J.reference_dirs(job):
+        cat, hits, foot_src = select_references(dict(job, reference_dir=folder))
+        ref_root = os.path.abspath(folder)
+        ref_name = base = os.path.basename(ref_root.rstrip(os.sep)) or 'reference'
+        k = 2
+        while ref_name in taken_names:                   # two folders of the same name: reference/<name>_2
+            ref_name, k = f'{base}_{k}', k + 1
+        taken_names.append(ref_name)
+        ref_dest = os.path.join(dest, 'reference', ref_name)
+        if hits:
+            log('finding the files that go with each selected reference ...')
+        metas = set()
+        for tif in hits:
+            plan.append((tif, os.path.join(ref_dest, os.path.relpath(tif, ref_root))))
+            plan += [(c, os.path.join(ref_dest, os.path.relpath(c, ref_root))) for c in companions(tif)]
+            meta = cat['footprints'][tif].get('meta')
+            if meta:
+                metas.add(meta)
+        for meta in sorted(metas):
+            plan.append((meta, os.path.join(ref_dest, os.path.relpath(meta, ref_root))))
+            if cat['mode'] == refs.REF_MODE_INDEX:          # .shx / .dbf / .prj / .cpg of the index
+                plan += [(c, os.path.join(ref_dest, os.path.relpath(c, ref_root))) for c in companions(meta)]
+        settings[key] = posixpath.join(server_dir, 'reference', ref_name)
 
     # ground truth / manual GCPs
     used = set()

@@ -1052,6 +1052,81 @@ def cross_defaults_check(tmp):
           [X.auto_agree(n) for n in (2, 3, 4, 5, 10, 20)], [2, 2, 3, 3, 3, 3])
 
 
+def nisar_pol_refs_check(tmp):
+    """NISAR with a reference collection per polarisation: the co-pol channels
+    (HH, VV) against reference_dir_copol, the cross-pol ones (HV, VH) against
+    reference_dir_crosspol, each named after its folder in the outputs
+    (HH_to<co>, HV_to<cross>); reference_dir may stay empty with both; the
+    preflight reads each folder; the paths go to the server with the job."""
+    import contextlib
+    import io
+    import types
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    import automatch_engine as E
+    import automatch_job as J
+    import automatch_pack as PK
+    co, cross, main = (os.path.join(tmp, n) for n in ('S1_VV_mosaic', 'S1_VH_mosaic', 'refs_main'))
+    for d in (co, cross, main):
+        os.makedirs(d, exist_ok=True)
+    gone = os.path.join(tmp, 'no_such_refs')
+    probs = [J.reference_problem(j) for j in (
+        {'reference_dir': '', 'reference_dir_copol': co, 'reference_dir_crosspol': cross},
+        {'reference_dir': main},
+        {'reference_dir': '', 'reference_dir_copol': co},
+        {'reference_dir': main, 'reference_dir_crosspol': gone})]
+    check('nisar refs: co- and cross-pol folders without reference_dir are enough; one of them alone needs '
+          'reference_dir for the other pols; a folder named but not there is said',
+          (probs[0], probs[1], 'the other pols need reference_dir' in probs[2],
+           probs[3].startswith('reference_dir_crosspol not found')), ('', '', True, True))
+    job = J.normalize({'input_path': '/x/NISAR_L2_GCOV.h5', 'reference_dir': main, 'reference_dir_copol': co,
+                       'reference_dir_crosspol': cross, 'output_dir': os.path.join(tmp, 'nisar_out')})
+    cfg = J._config_for(job, 512, None, 20.0, os.path.join(tmp, 'nisar_out'))
+    me = types.SimpleNamespace(config=cfg)
+    got = {ch: E.AutoMatchPipeline._reference_for(me, ch)[:2] for ch in ('HH', 'VV', 'HV', 'VH', 'RH')}
+    check('nisar refs: HH / VV against the co-pol folder, HV / VH against the cross-pol one, each tagged by its '
+          'folder\'s name (HH_toS1VVmosaic); compact pol (RH) against reference_dir',
+          got, {'HH': (co, 'S1VVmosaic'), 'VV': (co, 'S1VVmosaic'), 'HV': (cross, 'S1VHmosaic'),
+                'VH': (cross, 'S1VHmosaic'), 'RH': (main, 'refsmain')})
+    old = types.SimpleNamespace(config=E.PipelineConfig(reference_dir_vv=co, reference_dir_vh=cross))
+    check('nisar refs: the S1 pipeline\'s own per-pol folders keep their S1VV / S1VH tags',
+          (E.AutoMatchPipeline._reference_for(old, 'HH')[1], E.AutoMatchPipeline._reference_for(old, 'HV')[1]),
+          ('S1VV', 'S1VH'))
+    img = os.path.join(tmp, 'nisar_like.tif')
+
+    def raster(path, x0):
+        with rasterio.open(path, 'w', driver='GTiff', width=200, height=200, count=1, dtype='uint8',
+                           crs='EPSG:32643', transform=from_origin(x0, 1600000, 20.0, 20.0)) as dst:
+            dst.write(np.full((1, 200, 200), 7, dtype='uint8'))
+    raster(img, 500000)
+    with contextlib.redirect_stdout(io.StringIO()):
+        empty = J.preflight({'input_path': img, 'reference_dir': '', 'reference_dir_copol': co,
+                             'reference_dir_crosspol': cross, 'output_dir': os.path.join(tmp, 'nisar_pf')},
+                            check_weights=False)
+    raster(os.path.join(co, 'N14E75.tif'), 500000)          # degree-tile names: their footprints
+    raster(os.path.join(cross, 'N14E75.tif'), 500000)
+    with contextlib.redirect_stdout(io.StringIO()):
+        pf = J.preflight({'input_path': img, 'reference_dir': '', 'reference_dir_copol': co,
+                          'reference_dir_crosspol': cross, 'output_dir': os.path.join(tmp, 'nisar_pf')},
+                         check_weights=False)
+    check('nisar refs: the preflight reads each pol\'s folder (no reference_dir needed with both): an empty one '
+          'named by its setting, each read one listed',
+          (any('reference_dir not found' in e for e in empty['errors'] + pf['errors']),
+           any(e.startswith('reference_dir_copol:') for e in empty['errors']),
+           any(e.startswith('reference_dir_crosspol:') for e in empty['errors']),
+           pf['info'].get('references_copol', {}).get('n_rasters'),
+           pf['info'].get('references_crosspol', {}).get('n_rasters'),
+           [e for e in pf['errors'] if 'reference' in e]),
+          (False, True, True, 1, 1, []))
+    st = PK.server_settings(dict(J.normalize({}), reference_dir='', reference_dir_copol='/srv/x/reference/S1_VV',
+                                 reference_dir_crosspol='/srv/x/reference/S1_VH'))
+    check('nisar refs: both folders are paths the job takes to the server (share mapping, pack settings)',
+          ('reference_dir_copol' in J.JOB_PATH_KEYS, 'reference_dir_crosspol' in PK.PATH_KEYS,
+           st.get('reference_dir_copol'), st.get('reference_dir_crosspol')),
+          (True, True, '/srv/x/reference/S1_VV', '/srv/x/reference/S1_VH'))
+
+
 def our_jobs_file_check(tmp):
     """log/OUR_JOBS.txt, the list of our server jobs to filter (other teams'
     jobs share the output folder): the 96 jobs with ground truth above 1000,
@@ -1676,6 +1751,22 @@ def test_pack(tmp):
         check(f'pack {ref}: a second pack copies nothing again', (again['copied'], again['skipped'] > 0), (0, True))
     sh = open(os.path.join(dest, 'submit_gpuaas.sh')).read()
     check('pack: curl script for env / weights / preflight / run', 'submit_job' in sh and 'mode_$1.json' in sh)
+    # NISAR-like: a reference collection per polarisation, no reference_dir
+    njob = J.normalize({'input_path': os.path.join(data, 'G1A_SYNTH_L1.tif'), 'reference_dir': '',
+                        'reference_dir_copol': os.path.join(data, 'C1'),
+                        'reference_dir_crosspol': os.path.join(data, 'L8_ref'), 'output_dir': os.path.join(tmp, 'x'),
+                        'channels': ['band1'], 'detectors': ['sift'], 'max_expected_error_m': 10000})
+    ndest = os.path.join(tmp, 'bundle_pol')
+    with contextlib.redirect_stdout(io.StringIO()):
+        nres = P.pack(njob, ndest, '/srv/pol')
+    nst = json.load(open(os.path.join(ndest, 'automatch_settings.json')))
+    ntifs = {d: len([f for _, _, fs in os.walk(os.path.join(ndest, 'reference', d)) for f in fs if f.endswith('.tif')])
+             for d in ('C1', 'L8_ref')}
+    check('pack: a job with co- and cross-pol reference folders (NISAR) takes both to the server, each under '
+          'reference/<its name>, the settings pointing there',
+          (nst.get('reference_dir_copol'), nst.get('reference_dir_crosspol'), ntifs['C1'] > 0, ntifs['L8_ref'] > 0,
+           nres['check'].get('lost')),
+          ('/srv/pol/reference/C1', '/srv/pol/reference/L8_ref', True, True, []))
     # cloud files named by the job go along under extra/ and are pointed at there
     wpt = os.path.join(tmp, 'current.pt')
     open(wpt, 'wb').write(b'0' * 64)
@@ -3148,6 +3239,13 @@ def test_gui_dialog():
               (gj['interior_filter'], gj['interior_edge_px'], gj['final_points'], w.interior_on.isChecked(),
                w.interior_edge.value(), w.interior_edge.isEnabled(), w.final_points.value()),
               (True, 7.0, 30, False, 5.5, False, 12))
+        w.ref_copol.setText('/refs/S1_VV')
+        w.ref_crosspol.setText('/refs/S1_VH')
+        pj = w.get_job()
+        w.set_job(dict(pj, reference_dir_copol='', reference_dir_crosspol='/refs/other_VH'))
+        check('gui: NISAR\'s co- and cross-pol reference folders reach the job and come back',
+              (pj['reference_dir_copol'], pj['reference_dir_crosspol'], w.ref_copol.text(), w.ref_crosspol.text()),
+              ('/refs/S1_VV', '/refs/S1_VH', '', '/refs/other_VH'))
         before = [w.det_table.item(r, 0).checkState() for r in range(w.det_table.rowCount())]
         w.select_detector_group('fast')
         fast = [d for d in w._selected_detectors()[0]]
@@ -8250,6 +8348,7 @@ def main():
         deleted_truth_check(tmp)
         neighbour_filter_check(tmp)
         cross_defaults_check(tmp)
+        nisar_pol_refs_check(tmp)
         test_target(tmp)
         test_presets(tmp)
         test_jobs_312_317(tmp)

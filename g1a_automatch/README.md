@@ -884,6 +884,18 @@ if several images remain, the largest is used and the log names the others
 (choose the file itself for another). Pack copies the product's .txt / .xml
 files with the image. A folder holding an .h5 is still read as a NISAR scene.
 
+**NISAR with a reference per polarisation.** `reference_dir_copol` (GUI:
+*Co-pol reference (HH / VV)*) and `reference_dir_crosspol` (*Cross-pol
+reference (HV / VH)*): the co-pol channels (HH, VV) are matched against the
+first collection, the cross-pol ones (HV, VH) against the second; a channel
+without its own folder (compact pol RH / RV, or a pol whose folder is empty)
+uses `reference_dir`, which may stay empty when both are given. Each pol's
+outputs are named after its folder (`HH_to<co folder>`, `HV_to<cross
+folder>`, e.g. `HH_toS1VVmosaic`). The preflight reads each folder and checks
+its footprints reach the scene; Pack takes each to the server under
+`reference/<its name>` (only the references within reach, as for
+`reference_dir`) and points the settings there.
+
 **A tif chosen itself** gets its metadata from its own folder only (not the
 folder above or beside it): .txt / .xml files named after the product (its
 G1A ID, or the tif's name). A generic name such as `BAND_META.txt` counts only
